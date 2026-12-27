@@ -72,14 +72,19 @@ data class ProductOption(
     val stock: Int? = null,
     val features: List<String> = emptyList(),
     val sortOrder: Int = 0,
-    val isPlan: Boolean = false
+    val isPlan: Boolean = false,
+    val costText: String = "",
+    val commissionText: String = "",
+    val legacyProviderId: String? = null
 )
 
 @Immutable
 data class ProviderPrice(
     val providerId: String,
     val providerName: String,
-    val price: Double
+    val price: Double,
+    val costText: String = "",
+    val commissionText: String = ""
 )
 
 @Immutable
@@ -96,7 +101,8 @@ data class CatalogGroup(
     val id: String,
     val name: String,
     val sortOrder: Int = 0,
-    val parentId: String? = null
+    val parentId: String? = null,
+    val iconName: String = "Folder"
 )
 
 @Immutable
@@ -104,7 +110,9 @@ data class CatalogProvider(
     val id: String,
     val name: String,
     val contactNote: String = "",
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val iconName: String = "Store",
+    val accentHex: String? = null
 )
 
 @Immutable
@@ -128,7 +136,10 @@ data class Product(
     val detectedColorName: String? = null,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val revision: Int = 0,
+    val colorIds: List<String> = emptyList(),
+    val legacyMetaJson: String = ""
 ) {
     /**
      * Effective display price for listings (never reveals internal margins/profits).
@@ -157,8 +168,29 @@ data class MuseExportRecord(
     val itemCount: Int,
     val selectedProductIds: List<String>,
     val selectedOptionIds: List<String>,
-    val summaryText: String
+    val summaryText: String,
+    val deliveredAt: Long? = null,
+    val isArchived: Boolean = false
+) {
+    val isDelivered: Boolean get() = deliveredAt != null
+}
+
+@Immutable
+data class CatalogDiagnostics(
+    val productCount: Int = 0,
+    val imageRefCount: Int = 0,
+    val groupCount: Int = 0,
+    val providerCount: Int = 0,
+    val ftsRowCount: Int = 0,
+    val mediaFileCount: Int = 0,
+    val mediaDiskBytes: Long = 0L,
+    val cacheDiskBytes: Long = 0L,
+    val orphanMediaCount: Int = 0
 )
+
+object CatalogLimits {
+    const val MAX_MUSE_PRODUCTS = 200
+}
 
 @Immutable
 data class CatalogFilter(

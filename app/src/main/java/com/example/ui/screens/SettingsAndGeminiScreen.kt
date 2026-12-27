@@ -35,12 +35,17 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -60,6 +66,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +81,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.example.data.local.AppPreferences
+import com.example.data.remote.GeminiModelOption
 import com.example.data.remote.SUPPORTED_GEMINI_MODELS
 import com.example.data.security.BiometricStatus
 import com.example.data.security.GeminiVault
@@ -133,6 +141,17 @@ fun SettingsAndGeminiScreen(
     val subgroupInputs = remember { mutableStateMapOf<String, String>() }
     var newProviderInput by remember { mutableStateOf("") }
     var newProviderNote by remember { mutableStateOf("") }
+
+    val discoveredModels by settingsViewModel.discoveredModels.collectAsStateWithLifecycle()
+    val isLoadingModels by settingsViewModel.isLoadingModels.collectAsStateWithLifecycle()
+    val modelsStatusMessage by settingsViewModel.modelsStatusMessage.collectAsStateWithLifecycle()
+    val diagnostics by settingsViewModel.diagnostics.collectAsStateWithLifecycle()
+    val diagnosticsMessage by settingsViewModel.diagnosticsMessage.collectAsStateWithLifecycle()
+    val isDiagnosticsBusy by settingsViewModel.isDiagnosticsBusy.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        settingsViewModel.refreshDiagnostics()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -321,16 +340,73 @@ fun SettingsAndGeminiScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                val selectedModel = SUPPORTED_GEMINI_MODELS.firstOrNull { it.id == prefs.geminiModel }
-                    ?: SUPPORTED_GEMINI_MODELS.first()
+                val availableModels = remember(discoveredModels, prefs.geminiModel) {
+                    val base = discoveredModels.ifEmpty { SUPPORTED_GEMINI_MODELS }
+                    if (base.any { it.id == prefs.geminiModel } || prefs.geminiModel.isBlank()) base
+                    else listOf(
+                        GeminiModelOption(prefs.geminiModel, prefs.geminiModel, "Modelo guardado")
+                    ) + base
+                }
+                val selectedModel = availableModels.firstOrNull { it.id == prefs.geminiModel }
+                    ?: availableModels.first()
                 CustomSelectDropdown(
                     label = "Modelo",
-                    options = SUPPORTED_GEMINI_MODELS,
+                    options = availableModels,
                     selected = selectedModel,
                     optionLabel = { it.label },
                     onSelect = { opt -> scope.launch { settingsViewModel.setGeminiModel(opt.id) } },
                     testTag = "gemini_model_select"
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        enabled = vaultState.hasKey && !isLoadingModels,
+                        onClick = { settingsViewModel.refreshGeminiModels() },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("gemini_refresh_models_button")
+                    ) {
+                        if (isLoadingModels) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Actualizar modelos")
+                    }
+                    modelsStatusMessage?.let { status ->
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (vaultState.keyInvalidated) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                            Text(
+                                "La clave de cifrado del dispositivo cambió o se invalidó. Vuelve a ingresar tu API key.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
 
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -666,6 +742,107 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
+
+            // Internal Diagnostics card (v1.13.3 parity)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Diagnóstico local", style = MaterialTheme.typography.titleLarge)
+                    }
+                    IconButton(
+                        enabled = !isDiagnosticsBusy,
+                        onClick = { settingsViewModel.refreshDiagnostics() },
+                        modifier = Modifier.testTag("settings_diagnostics_refresh_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar diagnóstico")
+                    }
+                }
+                Text(
+                    "Formato compatible: datos/ v1.13.3",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "Productos: ${diagnostics.productCount} · Índice FTS: ${diagnostics.ftsRowCount}",
+                            style = TechMonoStyle
+                        )
+                        Text(
+                            "Grupos: ${diagnostics.groupCount} · Proveedores: ${diagnostics.providerCount}",
+                            style = TechMonoStyle
+                        )
+                        Text(
+                            "Fotos en disco: ${diagnostics.mediaFileCount} (${formatBytesShort(diagnostics.mediaDiskBytes)}) · Huérfanas: ${diagnostics.orphanMediaCount}",
+                            style = TechMonoStyle
+                        )
+                        Text(
+                            "Caché temporal: ${formatBytesShort(diagnostics.cacheDiskBytes)}",
+                            style = TechMonoStyle
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isDiagnosticsBusy,
+                        onClick = { settingsViewModel.cleanupOrphans() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_cleanup_orphans_button")
+                    ) {
+                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Huérfanas", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        enabled = !isDiagnosticsBusy,
+                        onClick = { settingsViewModel.rebuildFts() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_rebuild_fts_button")
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reindexar", maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    enabled = !isDiagnosticsBusy,
+                    onClick = { settingsViewModel.clearTempCaches() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_clear_caches_button")
+                ) {
+                    Text("Vaciar cachés temporales")
+                }
+                diagnosticsMessage?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
         }
 
         FloatingTopBlurHeader(
@@ -706,4 +883,10 @@ private fun SettingSwitchRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+private fun formatBytesShort(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
 }

@@ -8,6 +8,7 @@ import com.example.data.local.MediaStorageManager
 import com.example.data.repository.CatalogRepository
 import com.example.data.zip.MuseZipGenerator
 import com.example.data.zip.ZipCatalogService
+import com.example.domain.model.CatalogLimits
 import com.example.domain.model.MuseExportRecord
 import com.example.domain.model.Product
 import com.example.domain.model.ZipImportMode
@@ -42,9 +43,18 @@ sealed interface ZipModalState {
     data class Error(val message: String) : ZipModalState
 }
 
+enum class MuseHistoryFilter(val label: String) {
+    ALL("Todos"),
+    PENDING("Pendientes"),
+    DELIVERED("Entregados"),
+    ARCHIVED("Archivados")
+}
+
 data class MuseUiState(
     val selectedProductIds: Set<String> = emptySet(),
     val selectedOptionIds: Set<String> = emptySet(),
+    val searchQuery: String = "",
+    val historyFilter: MuseHistoryFilter = MuseHistoryFilter.ALL,
     val packageLabel: String = "muse_coleccion",
     val previewMarkdown: String = "",
     val isPreviewVisible: Boolean = false,
@@ -161,6 +171,14 @@ class ZipAndMuseViewModel(
         _zipState.value = ZipModalState.Hidden
     }
 
+    fun updateMuseSearchQuery(query: String) {
+        _museState.update { it.copy(searchQuery = query) }
+    }
+
+    fun updateMuseHistoryFilter(filter: MuseHistoryFilter) {
+        _museState.update { it.copy(historyFilter = filter) }
+    }
+
     fun toggleMuseProduct(product: Product, allProducts: List<Product>) {
         _museState.update { state ->
             val pIds = state.selectedProductIds.toMutableSet()
@@ -169,6 +187,11 @@ class ZipAndMuseViewModel(
                 pIds.remove(product.id)
                 product.options.forEach { oIds.remove(it.id) }
             } else {
+                if (pIds.size >= CatalogLimits.MAX_MUSE_PRODUCTS) {
+                    return@update state.copy(
+                        errorMessage = "Límite máximo de Muse: ${CatalogLimits.MAX_MUSE_PRODUCTS} productos por paquete."
+                    )
+                }
                 pIds.add(product.id)
                 product.options.forEach { oIds.add(it.id) }
             }
@@ -190,6 +213,11 @@ class ZipAndMuseViewModel(
                 oIds.remove(optionId)
                 if (product.options.none { it.id in oIds }) pIds.remove(product.id)
             } else {
+                if (product.id !in pIds && pIds.size >= CatalogLimits.MAX_MUSE_PRODUCTS) {
+                    return@update state.copy(
+                        errorMessage = "Límite máximo de Muse: ${CatalogLimits.MAX_MUSE_PRODUCTS} productos por paquete."
+                    )
+                }
                 oIds.add(optionId)
                 pIds.add(product.id)
             }
@@ -197,26 +225,33 @@ class ZipAndMuseViewModel(
             state.copy(
                 selectedProductIds = pIds,
                 selectedOptionIds = oIds,
-                previewMarkdown = museGenerator.buildUnifiedPreview(selected, oIds)
+                previewMarkdown = museGenerator.buildUnifiedPreview(selected, oIds),
+                errorMessage = null
             )
         }
     }
 
     fun selectAllForMuse(allProducts: List<Product>) {
-        val pIds = allProducts.map { it.id }.toSet()
-        val oIds = allProducts.flatMap { it.options }.map { it.id }.toSet()
+        val capped = allProducts.take(CatalogLimits.MAX_MUSE_PRODUCTS)
+        val pIds = capped.map { it.id }.toSet()
+        val oIds = capped.flatMap { it.options }.map { it.id }.toSet()
+        val wasCapped = allProducts.size > CatalogLimits.MAX_MUSE_PRODUCTS
         _museState.update {
             it.copy(
                 selectedProductIds = pIds,
                 selectedOptionIds = oIds,
-                previewMarkdown = museGenerator.buildUnifiedPreview(allProducts, oIds)
+                previewMarkdown = museGenerator.buildUnifiedPreview(capped, oIds),
+                statusMessage = if (wasCapped) {
+                    "Seleccionados los primeros ${CatalogLimits.MAX_MUSE_PRODUCTS} productos (límite Muse)."
+                } else null,
+                errorMessage = null
             )
         }
     }
 
     fun clearMuseSelection() {
         _museState.update {
-            it.copy(selectedProductIds = emptySet(), selectedOptionIds = emptySet(), previewMarkdown = "")
+            it.copy(selectedProductIds = emptySet(), selectedOptionIds = emptySet(), previewMarkdown = "", errorMessage = null)
         }
     }
 
@@ -237,6 +272,7 @@ class ZipAndMuseViewModel(
     fun generateMuseZip(allProducts: List<Product>, shareImmediately: Boolean, saveToDownloads: Boolean) {
         val state = _museState.value
         val selected = allProducts.filter { it.id in state.selectedProductIds }
+            .take(CatalogLimits.MAX_MUSE_PRODUCTS)
         if (selected.isEmpty()) {
             _museState.update { it.copy(errorMessage = "Selecciona al menos un producto para empaquetar.") }
             return
@@ -245,6 +281,7 @@ class ZipAndMuseViewModel(
             _museState.update { it.copy(isGenerating = true, errorMessage = null, statusMessage = null) }
             try {
                 val pkg = museGenerator.generateZip(selected, state.selectedOptionIds, state.packageLabel)
+                // Generating a ZIP never marks it as delivered — user confirms delivery manually.
                 repository.recordMuseExport(
                     MuseExportRecord(
                         id = UUID.randomUUID().toString(),
@@ -253,7 +290,9 @@ class ZipAndMuseViewModel(
                         itemCount = pkg.itemCount,
                         selectedProductIds = selected.map { it.id },
                         selectedOptionIds = state.selectedOptionIds.toList(),
-                        summaryText = selected.take(4).joinToString(", ") { it.name }
+                        summaryText = selected.take(4).joinToString(", ") { it.name },
+                        deliveredAt = null,
+                        isArchived = false
                     )
                 )
                 if (saveToDownloads) {
@@ -269,7 +308,7 @@ class ZipAndMuseViewModel(
                     it.copy(
                         isGenerating = false,
                         lastGeneratedFile = pkg.zipFile,
-                        statusMessage = "ZIP creado: ${pkg.fileName} (${pkg.itemCount} ítems, ${pkg.imageCount} fotos)."
+                        statusMessage = "ZIP creado (pendiente de entrega): ${pkg.fileName} (${pkg.itemCount} ítems, ${pkg.imageCount} fotos)."
                     )
                 }
                 if (shareImmediately) {
@@ -283,8 +322,23 @@ class ZipAndMuseViewModel(
         }
     }
 
+    fun markMuseDelivered(id: String, delivered: Boolean) {
+        viewModelScope.launch {
+            repository.markMuseDelivered(id, delivered)
+        }
+    }
+
+    fun setMuseArchived(id: String, archived: Boolean) {
+        viewModelScope.launch {
+            repository.setMuseArchived(id, archived)
+        }
+    }
+
     fun duplicateFromHistory(record: MuseExportRecord, allProducts: List<Product>) {
-        val validPIds = record.selectedProductIds.filter { id -> allProducts.any { it.id == id } }.toSet()
+        val validPIds = record.selectedProductIds
+            .filter { id -> allProducts.any { it.id == id } }
+            .take(CatalogLimits.MAX_MUSE_PRODUCTS)
+            .toSet()
         val validOIds = record.selectedOptionIds.toSet()
         val selected = allProducts.filter { it.id in validPIds }
         _museState.update {

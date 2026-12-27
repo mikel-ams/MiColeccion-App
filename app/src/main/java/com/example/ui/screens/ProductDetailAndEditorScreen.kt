@@ -47,6 +47,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -58,6 +59,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -110,6 +113,7 @@ import com.example.ui.components.AvailabilityBadge
 import com.example.ui.components.ConditionPill
 import com.example.ui.components.CustomSelectDropdown
 import com.example.ui.components.FloatingTopBlurHeader
+import com.example.ui.components.ImageEditorSheet
 import com.example.ui.components.ProductCoverImage
 import com.example.ui.components.SegmentedSlider
 import com.example.ui.components.optionalSharedCardBounds
@@ -506,11 +510,16 @@ fun ProductEditorScreen(
     providers: List<CatalogProvider>,
     mediaStorage: MediaStorageManager,
     onBack: () -> Unit,
+    allCatalogTags: List<String> = emptyList(),
     useFabSharedBounds: Boolean = false,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
-    BackHandler(onBack = onBack)
+    val handleBack = {
+        viewModel.cleanupUnsavedImagesOnDiscard()
+        onBack()
+    }
+    BackHandler(onBack = handleBack)
     val haptics = LocalHapticFeedback.current
     val reduceMotion = LocalGlassSettings.current.reduceMotion
 
@@ -523,6 +532,8 @@ fun ProductEditorScreen(
     var newTagInput by remember { mutableStateOf("") }
     var editingTagIndex by remember { mutableIntStateOf(-1) }
     var editingTagValue by remember { mutableStateOf("") }
+    var selectedImageIndex by remember { mutableIntStateOf(0) }
+    var editingImagePath by remember { mutableStateOf<String?>(null) }
 
     var optName by remember { mutableStateOf("") }
     var optPrice by remember { mutableStateOf("") }
@@ -616,6 +627,34 @@ fun ProductEditorScreen(
                 }
             }
 
+            AnimatedVisibility(visible = uiState.isAiBusy) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(
+                            "Procesando con IA…",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { viewModel.cancelAiRequest() },
+                            modifier = Modifier.testTag("editor_cancel_ai_button")
+                        ) {
+                            Text("Cancelar")
+                        }
+                    }
+                }
+            }
+
             // Images strip + Photo Picker (zero broad storage permissions)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -633,6 +672,7 @@ fun ProductEditorScreen(
                         Text(uiState.detectedColorName ?: "Detectar color")
                     }
                 }
+                val safeSelectedIndex = selectedImageIndex.coerceIn(0, (uiState.imagePaths.size - 1).coerceAtLeast(0))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         Surface(
@@ -657,28 +697,100 @@ fun ProductEditorScreen(
                             }
                         }
                     }
-                    items(uiState.imagePaths) { path ->
-                        Box(modifier = Modifier.size(92.dp)) {
-                            ProductCoverImage(
-                                relativePath = path,
-                                contentDescription = "Foto del producto",
-                                mediaStorage = mediaStorage,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(18.dp))
-                            )
-                            IconButton(
-                                onClick = { viewModel.removeImage(path) },
-                                modifier = Modifier.align(Alignment.TopEnd)
+                    items(uiState.imagePaths.size, key = { idx -> "${uiState.imagePaths[idx]}_$idx" }) { idx ->
+                        val path = uiState.imagePaths[idx]
+                        val isSelected = idx == safeSelectedIndex
+                        Box(
+                            modifier = Modifier
+                                .size(92.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { selectedImageIndex = idx }
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                Surface(color = Color.Black.copy(alpha = 0.65f), shape = CircleShape) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = "Quitar imagen",
-                                        tint = Color.White,
-                                        modifier = Modifier.padding(3.dp).size(14.dp)
+                                ProductCoverImage(
+                                    relativePath = path,
+                                    contentDescription = if (idx == 0) "Portada del producto" else "Foto ${idx + 1}",
+                                    mediaStorage = mediaStorage,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            if (idx == 0) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(bottomEnd = 10.dp),
+                                    modifier = Modifier.align(Alignment.TopStart)
+                                ) {
+                                    Text(
+                                        "Portada",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Selected image action strip (all 48.dp touch targets)
+                if (uiState.imagePaths.isNotEmpty()) {
+                    val selectedPath = uiState.imagePaths[safeSelectedIndex]
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(
+                                enabled = safeSelectedIndex > 0,
+                                onClick = {
+                                    viewModel.moveImageUp(safeSelectedIndex)
+                                    selectedImageIndex = (safeSelectedIndex - 1).coerceAtLeast(0)
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Mover imagen antes")
+                            }
+                            IconButton(
+                                enabled = safeSelectedIndex < uiState.imagePaths.lastIndex,
+                                onClick = {
+                                    viewModel.moveImageDown(safeSelectedIndex)
+                                    selectedImageIndex = (safeSelectedIndex + 1).coerceAtMost(uiState.imagePaths.lastIndex)
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Mover imagen después")
+                            }
+                            IconButton(
+                                enabled = safeSelectedIndex > 0,
+                                onClick = {
+                                    viewModel.setCoverImage(safeSelectedIndex)
+                                    selectedImageIndex = 0
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Star, contentDescription = "Usar como portada")
+                            }
+                            IconButton(
+                                onClick = { editingImagePath = selectedPath },
+                                modifier = Modifier.testTag("editor_open_webp_sheet_button")
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = "Editar WebP")
+                            }
+                            IconButton(
+                                onClick = {
+                                    viewModel.removeImage(selectedPath)
+                                    selectedImageIndex = (safeSelectedIndex - 1).coerceAtLeast(0)
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Quitar imagen", tint = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -961,7 +1073,36 @@ fun ProductEditorScreen(
 
             // Inline editable feature capsule tags (feature-tags.js equivalent)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Etiquetas editables", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Etiquetas editables", style = MaterialTheme.typography.titleMedium)
+                    TextButton(
+                        enabled = !uiState.isAiBusy,
+                        onClick = { viewModel.suggestTagsWithAi(allCatalogTags) },
+                        modifier = Modifier.testTag("editor_suggest_tags_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Sugerir etiquetas")
+                    }
+                }
+                if (uiState.suggestedTags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        uiState.suggestedTags.forEach { suggested ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { viewModel.addTag(suggested) },
+                                label = { Text("+ $suggested") }
+                            )
+                        }
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1007,7 +1148,7 @@ fun ProductEditorScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp)
+                                    modifier = Modifier.padding(start = 10.dp, end = 2.dp)
                                 ) {
                                     BasicTextField(
                                         value = editingTagValue,
@@ -1023,8 +1164,26 @@ fun ProductEditorScreen(
                                             editingTagIndex = -1
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         }),
-                                        modifier = Modifier.width(120.dp)
+                                        modifier = Modifier.width(104.dp)
                                     )
+                                    IconButton(
+                                        enabled = index > 0,
+                                        onClick = {
+                                            viewModel.moveTagUp(index)
+                                            editingTagIndex = (index - 1).coerceAtLeast(0)
+                                        }
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Mover etiqueta antes", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        enabled = index < uiState.tags.lastIndex,
+                                        onClick = {
+                                            viewModel.moveTagDown(index)
+                                            editingTagIndex = (index + 1).coerceAtMost(uiState.tags.lastIndex)
+                                        }
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Mover etiqueta después", modifier = Modifier.size(16.dp))
+                                    }
                                     IconButton(onClick = {
                                         viewModel.updateTag(index, editingTagValue)
                                         editingTagIndex = -1
@@ -1081,7 +1240,7 @@ fun ProductEditorScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("editor_back_button")) {
+                    IconButton(onClick = handleBack, modifier = Modifier.testTag("editor_back_button")) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Volver",
@@ -1120,6 +1279,18 @@ fun ProductEditorScreen(
             scrollState = editorScrollState,
             navBottomPad = navBottomPad,
             edgeBg = edgeBg
+        )
+    }
+
+    editingImagePath?.let { path ->
+        ImageEditorSheet(
+            relativePath = path,
+            mediaStorage = mediaStorage,
+            onDismiss = { editingImagePath = null },
+            onApply = { tempFile ->
+                viewModel.applyEditedImage(path, tempFile)
+                editingImagePath = null
+            }
         )
     }
 }

@@ -11,6 +11,7 @@ import com.example.domain.model.ProductOption
 import com.example.domain.model.SortOption
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 
@@ -120,13 +121,16 @@ object CatalogSorter {
 
 /**
  * Deterministic daily suggestions engine (Compose port of daily-suggestions.js).
- * Selects up to 3 standout available items per calendar day without altering inventory.
+ * Uses `America/Havana` calendar days and penalizes products suggested on recent days.
  */
 object DailySuggestionsEngine {
+    val HAVANA_ZONE: ZoneId = ZoneId.of("America/Havana")
+
     fun suggestForDate(
         products: List<Product>,
-        date: LocalDate = LocalDate.now(),
-        maxItems: Int = 3
+        date: LocalDate = LocalDate.now(HAVANA_ZONE),
+        maxItems: Int = 3,
+        recentlyShownIds: Set<String> = emptySet()
     ): List<DailySuggestion> {
         if (products.isEmpty() || maxItems <= 0) return emptyList()
         val eligible = products.filter { it.availability != AvailabilityStatus.OUT_OF_STOCK }
@@ -138,7 +142,8 @@ object DailySuggestionsEngine {
             val imageBonus = if (product.coverImagePath != null) 250L else 0L
             val variantBonus = if (product.options.isNotEmpty()) 120L else 0L
             val availableBonus = if (product.availability == AvailabilityStatus.AVAILABLE) 180L else 40L
-            hashScore + imageBonus + variantBonus + availableBonus
+            val repeatPenalty = if (product.id in recentlyShownIds) -900L else 0L
+            hashScore + imageBonus + variantBonus + availableBonus + repeatPenalty
         }
 
         return ranked.take(maxItems).mapIndexed { idx, product ->

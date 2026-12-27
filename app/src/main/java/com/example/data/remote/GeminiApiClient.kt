@@ -77,6 +77,99 @@ class GeminiApiClient(
         }
     )
 
+    suspend fun suggestTags(
+        apiKey: String,
+        model: String,
+        productName: String,
+        description: String,
+        existingCatalogTags: List<String>
+    ): Result<List<String>> = withContext(ioDispatcher) {
+        val prompt = buildString {
+            appendLine("Sugiere entre 3 y 6 etiquetas cortas en español separadas únicamente por comas (sin numeración, sin hashtags, sin explicaciones).")
+            appendLine("Producto: $productName")
+            if (description.isNotBlank()) appendLine("Descripción: $description")
+            if (existingCatalogTags.isNotEmpty()) {
+                appendLine("Preferir reutilizar estas etiquetas existentes si aplican: ${existingCatalogTags.take(40).joinToString(", ")}")
+            }
+        }
+        executePrompt(apiKey, model, prompt).map { raw ->
+            raw.split(",", "\n", ";")
+                .map { it.trim().removePrefix("-").removePrefix("#").trim() }
+                .filter { it.isNotBlank() && it.length <= 28 }
+                .distinctBy { it.lowercase() }
+                .take(8)
+        }
+    }
+
+    /**
+     * Live paginated discovery of Gemini models supporting `generateContent`.
+     * Uses header `x-goog-api-key`, never logs secrets, and caps pagination at 20 pages.
+     */
+    suspend fun listAvailableModels(apiKey: String): Result<List<GeminiModelOption>> =
+        withContext(ioDispatcher) {
+            try {
+                val trimmedKey = apiKey.trim()
+                if (trimmedKey.isBlank()) {
+                    return@withContext Result.failure(IllegalArgumentException("Configura primero una API key válida."))
+                }
+                val discovered = linkedMapOf<String, GeminiModelOption>()
+                var pageToken: String? = null
+                var pages = 0
+                while (pages < 20) {
+                    pages++
+                    val urlBuilder = StringBuilder("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
+                    if (!pageToken.isNullOrBlank()) {
+                        urlBuilder.append("&pageToken=")
+                        urlBuilder.append(java.net.URLEncoder.encode(pageToken, "UTF-8"))
+                    }
+                    val request = Request.Builder()
+                        .url(urlBuilder.toString())
+                        .addHeader("x-goog-api-key", trimmedKey)
+                        .get()
+                        .build()
+                    val nextToken = client.newCall(request).execute().use { response ->
+                        val rawBody = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            return@withContext Result.failure(
+                                IllegalStateException(mapHttpErrorToSpanish(response.code, rawBody))
+                            )
+                        }
+                        val root = JSONObject(rawBody)
+                        val arr = root.optJSONArray("models") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val methods = obj.optJSONArray("supportedGenerationMethods")
+                            val supportsGenerate = if (methods != null) {
+                                (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                            } else false
+                            if (!supportsGenerate) continue
+                            val id = obj.optString("name").removePrefix("models/").trim()
+                            if (id.isBlank()) continue
+                            val displayName = obj.optString("displayName").ifBlank { id }
+                            val description = obj.optString("description").ifBlank { "Modelo disponible para generación de contenido" }
+                            discovered[id] = GeminiModelOption(
+                                id = id,
+                                label = displayName,
+                                description = description.take(120)
+                            )
+                        }
+                        root.optString("nextPageToken").takeIf { it.isNotBlank() }
+                    }
+                    if (nextToken == null) break
+                    pageToken = nextToken
+                }
+                if (discovered.isEmpty()) {
+                    Result.failure(IllegalStateException("La API no devolvió modelos compatibles con generateContent."))
+                } else {
+                    Result.success(discovered.values.sortedBy { it.id })
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException(e.message ?: "Error de red al consultar los modelos."))
+            }
+        }
+
     suspend fun detectColorNameFromImage(
         apiKey: String,
         model: String,
@@ -145,15 +238,7 @@ class GeminiApiClient(
         client.newCall(request).execute().use { response ->
             val rawBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                val msg = runCatching {
-                    JSONObject(rawBody).optJSONObject("error")?.optString("message")
-                }.getOrNull().orEmpty()
-                return Result.failure(
-                    IllegalStateException(
-                        if (msg.isNotBlank()) "Error Gemini (${response.code}): $msg"
-                        else "Error de red Gemini (HTTP ${response.code})."
-                    )
-                )
+                return Result.failure(IllegalStateException(mapHttpErrorToSpanish(response.code, rawBody)))
             }
             val text = runCatching {
                 val root = JSONObject(rawBody)
@@ -169,6 +254,20 @@ class GeminiApiClient(
 
             return if (text.isNotBlank()) Result.success(text)
             else Result.failure(IllegalStateException("Gemini devolvió una respuesta vacía."))
+        }
+    }
+
+    private fun mapHttpErrorToSpanish(code: Int, rawBody: String): String {
+        val detail = runCatching {
+            JSONObject(rawBody).optJSONObject("error")?.optString("message")
+        }.getOrNull().orEmpty()
+        return when (code) {
+            401 -> "API key inválida o no autorizada (401). Verifica tu clave en Ajustes."
+            403 -> "Acceso denegado para este modelo o clave (403). Revisa permisos y restricciones."
+            429 -> "Límite de solicitudes excedido (429). Intenta nuevamente en unos momentos."
+            503 -> "Servicio de Gemini temporalmente no disponible (503). Reintenta más tarde."
+            else -> if (detail.isNotBlank()) "Error Gemini ($code): $detail"
+            else "Error de red Gemini (HTTP $code)."
         }
     }
 }

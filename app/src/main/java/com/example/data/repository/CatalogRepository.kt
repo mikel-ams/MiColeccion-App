@@ -3,6 +3,8 @@ package com.example.data.repository
 import androidx.room.withTransaction
 import com.example.data.local.AppDatabase
 import com.example.data.local.CatalogDao
+import com.example.data.local.ColorCacheEntity
+import com.example.data.local.DailySuggestionHistoryEntity
 import com.example.data.local.GroupEntity
 import com.example.data.local.MuseHistoryEntity
 import com.example.data.local.ProductEntity
@@ -39,11 +41,11 @@ class CatalogRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     val groupsFlow: Flow<List<CatalogGroup>> = dao.observeGroups().map { list ->
-        list.map { CatalogGroup(it.id, it.name, it.sortOrder, it.parentId) }
+        list.map { CatalogGroup(it.id, it.name, it.sortOrder, it.parentId, it.iconName) }
     }
 
     val providersFlow: Flow<List<CatalogProvider>> = dao.observeProviders().map { list ->
-        list.map { CatalogProvider(it.id, it.name, it.contactNote, it.sortOrder) }
+        list.map { CatalogProvider(it.id, it.name, it.contactNote, it.sortOrder, it.iconName, it.accentHex) }
     }
 
     val museHistoryFlow: Flow<List<MuseExportRecord>> = dao.observeMuseHistory().map { list ->
@@ -55,7 +57,9 @@ class CatalogRepository(
                 itemCount = it.itemCount,
                 selectedProductIds = parseJsonStringList(it.selectedProductIdsJson),
                 selectedOptionIds = parseJsonStringList(it.selectedOptionIdsJson),
-                summaryText = it.summaryText
+                summaryText = it.summaryText,
+                deliveredAt = it.deliveredAt,
+                isArchived = it.isArchived
             )
         }
     }
@@ -110,11 +114,11 @@ class CatalogRepository(
     }
 
     suspend fun getAllGroupsSnapshot(): List<CatalogGroup> = withContext(ioDispatcher) {
-        dao.getAllGroups().map { CatalogGroup(it.id, it.name, it.sortOrder, it.parentId) }
+        dao.getAllGroups().map { CatalogGroup(it.id, it.name, it.sortOrder, it.parentId, it.iconName) }
     }
 
     suspend fun getAllProvidersSnapshot(): List<CatalogProvider> = withContext(ioDispatcher) {
-        dao.getAllProviders().map { CatalogProvider(it.id, it.name, it.contactNote, it.sortOrder) }
+        dao.getAllProviders().map { CatalogProvider(it.id, it.name, it.contactNote, it.sortOrder, it.iconName, it.accentHex) }
     }
 
     suspend fun searchIdsFts(rawQuery: String): Set<String> = withContext(ioDispatcher) {
@@ -147,7 +151,10 @@ class CatalogRepository(
             detectedColorName = product.detectedColorName,
             sortOrder = product.sortOrder,
             createdAt = product.createdAt,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            revision = product.revision + 1,
+            colorIdsJson = JSONArray(product.colorIds.distinct()).toString(),
+            legacyMetaJson = product.legacyMetaJson
         )
         val optEntities = product.options.mapIndexed { idx, opt ->
             ProductOptionEntity(
@@ -158,7 +165,10 @@ class CatalogRepository(
                 stock = opt.stock,
                 featuresJson = JSONArray(opt.features.filter { it.isNotBlank() }).toString(),
                 sortOrder = idx,
-                isPlan = product.modality == CommercialModality.PLANS || opt.isPlan
+                isPlan = product.modality == CommercialModality.PLANS || opt.isPlan,
+                costText = opt.costText,
+                commissionText = opt.commissionText,
+                legacyProviderId = opt.legacyProviderId
             )
         }
         val priceEntities = product.providerPrices.map { pp ->
@@ -166,7 +176,9 @@ class CatalogRepository(
                 productId = product.id,
                 providerId = pp.providerId,
                 providerName = pp.providerName,
-                price = pp.price
+                price = pp.price,
+                costText = pp.costText,
+                commissionText = pp.commissionText
             )
         }
         val imageEntities = product.images.mapIndexed { idx, img ->
@@ -214,13 +226,13 @@ class CatalogRepository(
                 ?: existing?.parentId?.takeIf { it != id && groups.any { g -> g.id == it } }
             val siblings = groups.filter { it.parentId == resolvedParent }
             val order = existing?.sortOrder ?: siblings.size
-            val entity = GroupEntity(id, clean, order, resolvedParent)
+            val entity = GroupEntity(id, clean, order, resolvedParent, existing?.iconName ?: "Folder")
             dao.upsertGroups(listOf(entity))
-            CatalogGroup(entity.id, entity.name, entity.sortOrder, entity.parentId)
+            CatalogGroup(entity.id, entity.name, entity.sortOrder, entity.parentId, entity.iconName)
         }
 
     suspend fun reorderGroups(orderedGroups: List<CatalogGroup>) = withContext(ioDispatcher) {
-        dao.upsertGroups(orderedGroups.mapIndexed { idx, g -> GroupEntity(g.id, g.name, idx, g.parentId) })
+        dao.upsertGroups(orderedGroups.mapIndexed { idx, g -> GroupEntity(g.id, g.name, idx, g.parentId, g.iconName) })
     }
 
     suspend fun deleteGroup(id: String) = withContext(ioDispatcher) {
@@ -235,14 +247,23 @@ class CatalogRepository(
             val clean = name.trim()
             val providers = dao.getAllProviders()
             val id = existingId ?: MarkdownManifestParser.slugify(clean)
-            val order = providers.firstOrNull { it.id == id }?.sortOrder ?: providers.size
-            val entity = ProviderEntity(id, clean, note.trim(), order)
+            val existing = providers.firstOrNull { it.id == id }
+            val order = existing?.sortOrder ?: providers.size
+            val entity = ProviderEntity(id, clean, note.trim(), order, existing?.iconName ?: "Store", existing?.accentHex)
             dao.upsertProviders(listOf(entity))
-            CatalogProvider(entity.id, entity.name, entity.contactNote, entity.sortOrder)
+            CatalogProvider(entity.id, entity.name, entity.contactNote, entity.sortOrder, entity.iconName, entity.accentHex)
         }
 
     suspend fun deleteProvider(id: String) = withContext(ioDispatcher) {
         dao.deleteProviderById(id)
+    }
+
+    suspend fun reorderProducts(orderedProductIds: List<String>) = withContext(ioDispatcher) {
+        database.withTransaction {
+            orderedProductIds.forEachIndexed { idx, id ->
+                dao.updateProductSortOrder(id, idx)
+            }
+        }
     }
 
     suspend fun recordMuseExport(record: MuseExportRecord) = withContext(ioDispatcher) {
@@ -254,13 +275,73 @@ class CatalogRepository(
                 itemCount = record.itemCount,
                 selectedProductIdsJson = JSONArray(record.selectedProductIds).toString(),
                 selectedOptionIdsJson = JSONArray(record.selectedOptionIds).toString(),
-                summaryText = record.summaryText
+                summaryText = record.summaryText,
+                deliveredAt = record.deliveredAt,
+                isArchived = record.isArchived
             )
         )
     }
 
+    suspend fun markMuseDelivered(id: String, delivered: Boolean) = withContext(ioDispatcher) {
+        dao.setMuseDeliveredAt(id, if (delivered) System.currentTimeMillis() else null)
+    }
+
+    suspend fun setMuseArchived(id: String, archived: Boolean) = withContext(ioDispatcher) {
+        dao.setMuseArchived(id, archived)
+    }
+
     suspend fun deleteMuseHistory(id: String) = withContext(ioDispatcher) {
         dao.deleteMuseHistoryById(id)
+    }
+
+    suspend fun getColorCache(signature: String): ColorCacheEntity? = withContext(ioDispatcher) {
+        dao.getColorCache(signature)
+    }
+
+    suspend fun saveColorCache(entry: ColorCacheEntity) = withContext(ioDispatcher) {
+        dao.upsertColorCache(entry)
+    }
+
+    suspend fun clearColorCache() = withContext(ioDispatcher) {
+        dao.clearColorCache()
+    }
+
+    suspend fun getRecentSuggestedProductIds(sinceDateKey: String, beforeDateKey: String): Set<String> =
+        withContext(ioDispatcher) {
+            dao.getSuggestedProductIdsBetween(sinceDateKey, beforeDateKey).toSet()
+        }
+
+    suspend fun recordDailySuggestions(dateKey: String, productIds: List<String>, pruneBeforeDateKey: String) =
+        withContext(ioDispatcher) {
+            if (productIds.isEmpty()) return@withContext
+            database.withTransaction {
+                dao.insertDailySuggestions(productIds.distinct().map { DailySuggestionHistoryEntity(dateKey, it) })
+                dao.pruneDailySuggestionsBefore(pruneBeforeDateKey)
+            }
+        }
+
+    suspend fun getFtsRowCount(): Int = withContext(ioDispatcher) {
+        runCatching { dao.getFtsRowCount() }.getOrDefault(0)
+    }
+
+    suspend fun rebuildFtsIndex(): Int = withContext(ioDispatcher) {
+        database.withTransaction {
+            val groups = dao.getAllGroups().associate { it.id to it.name }
+            val products = dao.getAllProducts()
+            val tagsByProduct = dao.getAllTags().groupBy { it.productId }
+            dao.clearFts()
+            val entries = products.map { p ->
+                ProductFtsEntity(
+                    productId = p.id,
+                    name = p.name,
+                    description = p.description,
+                    groupName = p.groupId?.let { groups[it] }.orEmpty(),
+                    tagsText = tagsByProduct[p.id].orEmpty().joinToString(" ") { it.tag }
+                )
+            }
+            if (entries.isNotEmpty()) dao.insertFtsEntries(entries)
+            entries.size
+        }
     }
 
     /**
@@ -289,12 +370,16 @@ class CatalogRepository(
                 dao.upsertGroups(
                     groups.map {
                         val safeParent = it.parentId?.takeIf { pid -> pid != it.id && pid in validIds }
-                        GroupEntity(it.id, it.name, it.sortOrder, safeParent)
+                        GroupEntity(it.id, it.name, it.sortOrder, safeParent, it.iconName)
                     }
                 )
             }
             if (providers.isNotEmpty()) {
-                dao.upsertProviders(providers.map { ProviderEntity(it.id, it.name, it.contactNote, it.sortOrder) })
+                dao.upsertProviders(
+                    providers.map {
+                        ProviderEntity(it.id, it.name, it.contactNote, it.sortOrder, it.iconName, it.accentHex)
+                    }
+                )
             }
 
             val groupNameMap = dao.getAllGroups().associate { it.id to it.name }
@@ -319,7 +404,10 @@ class CatalogRepository(
                     detectedColorName = prod.detectedColorName,
                     sortOrder = prod.sortOrder,
                     createdAt = prod.createdAt,
-                    updatedAt = prod.updatedAt
+                    updatedAt = prod.updatedAt,
+                    revision = prod.revision,
+                    colorIdsJson = JSONArray(prod.colorIds.distinct()).toString(),
+                    legacyMetaJson = prod.legacyMetaJson
                 )
                 val opts = prod.options.mapIndexed { idx, opt ->
                     ProductOptionEntity(
@@ -330,11 +418,14 @@ class CatalogRepository(
                         stock = opt.stock,
                         featuresJson = JSONArray(opt.features).toString(),
                         sortOrder = idx,
-                        isPlan = prod.modality == CommercialModality.PLANS || opt.isPlan
+                        isPlan = prod.modality == CommercialModality.PLANS || opt.isPlan,
+                        costText = opt.costText,
+                        commissionText = opt.commissionText,
+                        legacyProviderId = opt.legacyProviderId
                     )
                 }
                 val pp = prod.providerPrices.map {
-                    ProviderPriceEntity(prod.id, it.providerId, it.providerName, it.price)
+                    ProviderPriceEntity(prod.id, it.providerId, it.providerName, it.price, it.costText, it.commissionText)
                 }
                 val imgs = prod.images.mapIndexed { idx, img ->
                     ProductImageEntity(
@@ -398,7 +489,7 @@ class CatalogRepository(
         groupId = entity.groupId,
         groupName = groupName,
         providerIds = parseJsonStringList(entity.providerIdsJson),
-        providerPrices = prices.map { ProviderPrice(it.providerId, it.providerName, it.price) },
+        providerPrices = prices.map { ProviderPrice(it.providerId, it.providerName, it.price, it.costText, it.commissionText) },
         options = options.sortedBy { it.sortOrder }.map {
             ProductOption(
                 id = it.id,
@@ -408,7 +499,10 @@ class CatalogRepository(
                 stock = it.stock,
                 features = parseJsonStringList(it.featuresJson),
                 sortOrder = it.sortOrder,
-                isPlan = it.isPlan
+                isPlan = it.isPlan,
+                costText = it.costText,
+                commissionText = it.commissionText,
+                legacyProviderId = it.legacyProviderId
             )
         },
         tags = tags.sortedBy { it.sortOrder }.map { it.tag },
@@ -419,7 +513,10 @@ class CatalogRepository(
         detectedColorName = entity.detectedColorName,
         sortOrder = entity.sortOrder,
         createdAt = entity.createdAt,
-        updatedAt = entity.updatedAt
+        updatedAt = entity.updatedAt,
+        revision = entity.revision,
+        colorIds = parseJsonStringList(entity.colorIdsJson),
+        legacyMetaJson = entity.legacyMetaJson
     )
 
     private fun parseJsonStringList(raw: String): List<String> = runCatching {

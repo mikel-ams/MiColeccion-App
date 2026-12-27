@@ -639,6 +639,9 @@ private fun MiColeccionRoot(container: AppContainer) {
                                             }
 
                                             SubRoute.Editor -> {
+                                                val allCatalogTags = remember(catalogState.allProducts) {
+                                                    catalogState.allProducts.flatMap { it.tags }.distinct().sorted()
+                                                }
                                                 ProductEditorScreen(
                                                     uiState = editorState,
                                                     viewModel = editorVm,
@@ -648,7 +651,8 @@ private fun MiColeccionRoot(container: AppContainer) {
                                                     onBack = { subRoute = SubRoute.None },
                                                     useFabSharedBounds = openedEditorFromFab && !editorState.isEditingExisting,
                                                     sharedTransitionScope = this@SharedTransitionLayout,
-                                                    animatedVisibilityScope = this@AnimatedContent
+                                                    animatedVisibilityScope = this@AnimatedContent,
+                                                    allCatalogTags = allCatalogTags
                                                 )
                                             }
 
@@ -683,7 +687,14 @@ private fun MiColeccionRoot(container: AppContainer) {
                                                         listState = catalogListState,
                                                         sharedTransitionScope = this@SharedTransitionLayout,
                                                         animatedVisibilityScope = this@AnimatedContent,
-                                                        onSearchOpenChange = { isCatalogSearchOpen = it }
+                                                        onSearchOpenChange = { isCatalogSearchOpen = it },
+                                                        onMoveProductUp = catalogVm::moveProductUp,
+                                                        onMoveProductDown = catalogVm::moveProductDown,
+                                                        onImportAdProduct = { ad ->
+                                                            openedEditorFromFab = false
+                                                            editorVm.prepareFromParsedAd(ad)
+                                                            subRoute = SubRoute.Editor
+                                                        }
                                                     )
 
                                                     if (!catalogState.isEmptyCatalog && !isCatalogSearchOpen) {
@@ -906,7 +917,13 @@ private class SimpleViewModelFactory(private val container: AppContainer) : View
                 container.mediaStorageManager
             ) as T
         modelClass.isAssignableFrom(ExportAndSettingsViewModel::class.java) ->
-            ExportAndSettingsViewModel(container.preferencesRepository, container.geminiVault) as T
+            ExportAndSettingsViewModel(
+                container.preferencesRepository,
+                container.geminiVault,
+                container.catalogRepository,
+                container.mediaStorageManager,
+                container.geminiApiClient
+            ) as T
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
 }

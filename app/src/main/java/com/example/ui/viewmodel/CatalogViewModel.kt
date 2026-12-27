@@ -16,13 +16,20 @@ import com.example.domain.model.DailySuggestion
 import com.example.domain.model.Product
 import com.example.domain.model.ProductCondition
 import com.example.domain.model.SortOption
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 data class CatalogUiState(
     val isLoading: Boolean = true,
@@ -58,21 +65,80 @@ class CatalogViewModel(
     private val _filter = MutableStateFlow(CatalogFilter())
     private val _ftsMatchedIds = MutableStateFlow<Set<String>?>(null)
     private val _viewMode = MutableStateFlow(CatalogViewMode.GRID)
+    private val _recentlySuggestedIds = MutableStateFlow<Set<String>>(emptySet())
+    private var ftsJob: Job? = null
+    private var hasUserChangedSort = false
+    private var hasUserChangedViewMode = false
+    private var lastRecordedSuggestionKey: Pair<String, List<String>>? = null
+
+    init {
+        viewModelScope.launch {
+            val initialPrefs = preferences.preferencesFlow.first()
+            if (!hasUserChangedSort) {
+                _filter.update { it.copy(sortOption = initialPrefs.defaultSortOption) }
+            }
+            if (!hasUserChangedViewMode) {
+                _viewMode.value = initialPrefs.viewMode
+            }
+        }
+        viewModelScope.launch {
+            val today = LocalDate.now(DailySuggestionsEngine.HAVANA_ZONE)
+            val recentIds = runCatching {
+                repository.getRecentSuggestedProductIds(
+                    sinceDateKey = today.minusDays(3).toString(),
+                    beforeDateKey = today.toString()
+                )
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+            }.getOrDefault(emptySet())
+            _recentlySuggestedIds.value = recentIds
+
+            repository.productsFlow.collect { products ->
+                if (products.isEmpty()) return@collect
+                val currentToday = LocalDate.now(DailySuggestionsEngine.HAVANA_ZONE)
+                val todayKey = currentToday.toString()
+                val suggestions = DailySuggestionsEngine.suggestForDate(
+                    products = products,
+                    date = currentToday,
+                    recentlyShownIds = _recentlySuggestedIds.value
+                )
+                val suggestedIds = suggestions.map { it.product.id }
+                val signature = todayKey to suggestedIds
+                if (suggestedIds.isNotEmpty() && lastRecordedSuggestionKey != signature) {
+                    lastRecordedSuggestionKey = signature
+                    runCatching {
+                        repository.recordDailySuggestions(
+                            dateKey = todayKey,
+                            productIds = suggestedIds,
+                            pruneBeforeDateKey = currentToday.minusDays(30).toString()
+                        )
+                    }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                    }
+                }
+            }
+        }
+    }
 
     val uiState: StateFlow<CatalogUiState> = combine(
         repository.productsFlow,
         repository.groupsFlow,
         repository.providersFlow,
         preferences.preferencesFlow,
-        combine(_filter, _ftsMatchedIds, _viewMode) { f, ids, mode -> Triple(f, ids, mode) }
-    ) { products, groups, providers, prefs, triple ->
-        val (filter, ftsIds, viewMode) = triple
-        val effectiveFilter = filter.copy(sortOption = filter.sortOption)
-        val baseFiltered = CatalogSorter.filterAndSort(products, effectiveFilter)
-        val finalFiltered = if (filter.query.isNotBlank() && ftsIds != null && ftsIds.isNotEmpty()) {
+        combine(_filter, _ftsMatchedIds, _viewMode, _recentlySuggestedIds) { f, ids, mode, recent ->
+            QueryUiMeta(f, ids, mode, recent)
+        }
+    ) { products, groups, providers, prefs, meta ->
+        val (filter, ftsIds, viewMode, recentSuggestedIds) = meta
+        val baseFiltered = CatalogSorter.filterAndSort(products, filter)
+        val finalFiltered = if (filter.query.isNotBlank() && !ftsIds.isNullOrEmpty()) {
             val existingIds = baseFiltered.mapTo(mutableSetOf()) { it.id }
-            val extra = products.filter { it.id in ftsIds && it.id !in existingIds }
-            CatalogSorter.sortProducts(baseFiltered + extra, filter.sortOption)
+            val extraCandidates = products.filter { it.id in ftsIds && it.id !in existingIds }
+            val extraMatchingActiveFilters = CatalogSorter.filterAndSort(
+                extraCandidates,
+                filter.copy(query = "")
+            )
+            CatalogSorter.sortProducts(baseFiltered + extraMatchingActiveFilters, filter.sortOption)
         } else {
             baseFiltered
         }
@@ -85,7 +151,11 @@ class CatalogViewModel(
                 .sortedByDescending { it.updatedAt },
             usedProducts = products.filter { it.condition == ProductCondition.USED }
                 .sortedByDescending { it.updatedAt },
-            dailySuggestions = DailySuggestionsEngine.suggestForDate(products),
+            dailySuggestions = DailySuggestionsEngine.suggestForDate(
+                products = products,
+                date = LocalDate.now(DailySuggestionsEngine.HAVANA_ZONE),
+                recentlyShownIds = recentSuggestedIds
+            ),
             groups = CatalogSorter.sortGroups(groups),
             providers = providers.sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() })),
             availableColors = products.mapNotNull { it.detectedColorName }.distinct().sorted(),
@@ -93,17 +163,30 @@ class CatalogViewModel(
             searchHistory = prefs.searchHistory,
             viewMode = viewMode
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = CatalogUiState(isLoading = true)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = CatalogUiState(isLoading = true)
+        )
+
+    private data class QueryUiMeta(
+        val filter: CatalogFilter,
+        val ftsIds: Set<String>?,
+        val viewMode: CatalogViewMode,
+        val recentSuggestedIds: Set<String>
     )
 
     fun updateQuery(query: String) {
         _filter.update { it.copy(query = query) }
-        if (query.trim().length >= 2) {
-            viewModelScope.launch {
-                _ftsMatchedIds.value = repository.searchIdsFts(query)
+        ftsJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length >= 2) {
+            ftsJob = viewModelScope.launch {
+                delay(150)
+                val ids = repository.searchIdsFts(trimmed)
+                _ftsMatchedIds.value = ids
             }
         } else {
             _ftsMatchedIds.value = null
@@ -139,6 +222,7 @@ class CatalogViewModel(
     }
 
     fun selectSort(sortOption: SortOption) {
+        hasUserChangedSort = true
         _filter.update { it.copy(sortOption = sortOption) }
         viewModelScope.launch { preferences.setDefaultSort(sortOption) }
     }
@@ -148,11 +232,34 @@ class CatalogViewModel(
     }
 
     fun toggleGridLayout() {
-        _viewMode.update { it.next() }
+        hasUserChangedViewMode = true
+        val nextMode = _viewMode.value.next()
+        _viewMode.value = nextMode
+        viewModelScope.launch { preferences.setViewMode(nextMode) }
     }
 
     fun setViewMode(mode: CatalogViewMode) {
+        hasUserChangedViewMode = true
         _viewMode.value = mode
+        viewModelScope.launch { preferences.setViewMode(mode) }
+    }
+
+    fun moveProductUp(productId: String) {
+        moveProduct(productId, moveUp = true)
+    }
+
+    fun moveProductDown(productId: String) {
+        moveProduct(productId, moveUp = false)
+    }
+
+    private fun moveProduct(productId: String, moveUp: Boolean) {
+        val ordered = CatalogSorter.sortProducts(uiState.value.allProducts, SortOption.MANUAL).toMutableList()
+        val idx = ordered.indexOfFirst { it.id == productId }
+        val newIdx = if (moveUp) idx - 1 else idx + 1
+        if (idx < 0 || newIdx !in ordered.indices) return
+        val item = ordered.removeAt(idx)
+        ordered.add(newIdx, item)
+        viewModelScope.launch { repository.reorderProducts(ordered.map { it.id }) }
     }
 
     fun deleteProduct(productId: String) {

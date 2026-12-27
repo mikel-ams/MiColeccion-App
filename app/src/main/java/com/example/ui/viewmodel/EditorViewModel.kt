@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.ColorCacheEntity
 import com.example.data.local.MediaStorageManager
 import com.example.data.local.PreferencesRepository
 import com.example.data.remote.GeminiApiClient
@@ -10,6 +11,7 @@ import com.example.data.repository.CatalogRepository
 import com.example.data.security.GeminiVault
 import com.example.domain.logic.CommercialRules
 import com.example.domain.logic.MarkdownManifestParser
+import com.example.domain.logic.ParsedAdProduct
 import com.example.domain.logic.PriceFormatter
 import com.example.domain.model.AvailabilityStatus
 import com.example.domain.model.CatalogProvider
@@ -29,6 +31,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 data class EditorUiState(
@@ -47,9 +51,15 @@ data class EditorUiState(
     val providerPriceTexts: Map<String, String> = emptyMap(),
     val options: List<ProductOption> = emptyList(),
     val tags: List<String> = emptyList(),
+    val suggestedTags: List<String> = emptyList(),
     val imagePaths: List<String> = emptyList(),
     val detectedColorHex: String? = null,
     val detectedColorName: String? = null,
+    val revision: Int = 0,
+    val colorIds: List<String> = emptyList(),
+    val legacyMetaJson: String = "",
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val isAiBusy: Boolean = false,
@@ -73,9 +83,13 @@ class EditorViewModel(
     val state: StateFlow<EditorUiState> = _state.asStateFlow()
 
     private var draftSaveJob: Job? = null
+    private var activeAiJob: Job? = null
     private var pendingDraft: EditorDraft? = null
+    private val newlyAddedImagePaths = mutableSetOf<String>()
 
     fun prepareNewProduct() {
+        cancelAiRequest(silent = true)
+        newlyAddedImagePaths.clear()
         viewModelScope.launch {
             val savedDraft = preferences.editorDraftFlow.first()
             if (savedDraft != null && savedDraft.productId == null && savedDraft.name.isNotBlank()) {
@@ -88,7 +102,42 @@ class EditorViewModel(
         }
     }
 
+    fun prepareFromParsedAd(ad: ParsedAdProduct) {
+        cancelAiRequest(silent = true)
+        newlyAddedImagePaths.clear()
+        pendingDraft = null
+        val newId = UUID.randomUUID().toString().take(12)
+        val hasVariants = ad.variants.isNotEmpty()
+        val options = if (hasVariants) {
+            ad.variants.mapIndexed { idx, v ->
+                ProductOption(
+                    id = "${newId}_opt_$idx",
+                    productId = newId,
+                    name = v.label,
+                    price = v.price,
+                    features = v.features,
+                    sortOrder = idx,
+                    isPlan = false
+                )
+            }
+        } else emptyList()
+        _state.value = EditorUiState(
+            productId = newId,
+            name = ad.name,
+            description = ad.description,
+            modality = if (hasVariants) CommercialModality.VARIANTS else CommercialModality.SINGLE_PRICE,
+            primaryPriceText = if (!hasVariants && ad.primaryPrice != null) {
+                if (ad.primaryPrice % 1.0 == 0.0) ad.primaryPrice.toLong().toString() else ad.primaryPrice.toString()
+            } else "",
+            currency = "USD",
+            options = options,
+            infoMessage = "Datos cargados desde anuncio."
+        )
+    }
+
     fun loadProduct(product: Product) {
+        cancelAiRequest(silent = true)
+        newlyAddedImagePaths.clear()
         viewModelScope.launch {
             val savedDraft = preferences.editorDraftFlow.first()
             pendingDraft = if (savedDraft != null && savedDraft.productId == product.id) savedDraft else null
@@ -114,6 +163,11 @@ class EditorViewModel(
                 imagePaths = product.images.map { it.relativePath },
                 detectedColorHex = product.detectedColorHex,
                 detectedColorName = product.detectedColorName,
+                revision = product.revision,
+                colorIds = product.colorIds,
+                legacyMetaJson = product.legacyMetaJson,
+                sortOrder = product.sortOrder,
+                createdAt = product.createdAt,
                 recoveredDraftAvailable = pendingDraft != null
             )
         }
@@ -152,6 +206,17 @@ class EditorViewModel(
         viewModelScope.launch { preferences.clearEditorDraft() }
     }
 
+    fun cleanupUnsavedImagesOnDiscard() {
+        cancelAiRequest(silent = true)
+        val toDelete = newlyAddedImagePaths.toList()
+        newlyAddedImagePaths.clear()
+        if (toDelete.isNotEmpty()) {
+            viewModelScope.launch {
+                toDelete.forEach { mediaStorage.deleteSafeMediaFile(it) }
+            }
+        }
+    }
+
     fun updateName(value: String) = mutateAndScheduleDraft { copy(name = value, errorMessage = null) }
     fun updateDescription(value: String) = mutateAndScheduleDraft { copy(description = value) }
     fun updateCondition(value: ProductCondition) = mutateAndScheduleDraft { copy(condition = value) }
@@ -174,7 +239,10 @@ class EditorViewModel(
     fun addTag(tag: String) = mutateAndScheduleDraft {
         val clean = tag.trim()
         if (clean.isBlank() || tags.any { it.equals(clean, ignoreCase = true) }) this
-        else copy(tags = tags + clean)
+        else copy(
+            tags = tags + clean,
+            suggestedTags = suggestedTags.filterNot { it.equals(clean, ignoreCase = true) }
+        )
     }
 
     fun updateTag(index: Int, newText: String) = mutateAndScheduleDraft {
@@ -186,6 +254,22 @@ class EditorViewModel(
     fun removeTag(index: Int) = mutateAndScheduleDraft {
         if (index !in tags.indices) this
         else copy(tags = tags.toMutableList().apply { removeAt(index) })
+    }
+
+    fun moveTagUp(index: Int) = mutateAndScheduleDraft {
+        if (index <= 0 || index !in tags.indices) this
+        else copy(tags = tags.toMutableList().apply {
+            val item = removeAt(index)
+            add(index - 1, item)
+        })
+    }
+
+    fun moveTagDown(index: Int) = mutateAndScheduleDraft {
+        if (index < 0 || index >= tags.lastIndex) this
+        else copy(tags = tags.toMutableList().apply {
+            val item = removeAt(index)
+            add(index + 1, item)
+        })
     }
 
     fun addOption(name: String, priceText: String, stockText: String, featuresText: String) {
@@ -224,6 +308,7 @@ class EditorViewModel(
         viewModelScope.launch {
             val savedPath = mediaStorage.importImageFromUri(uri)
             if (savedPath != null) {
+                newlyAddedImagePaths.add(savedPath)
                 val color = if (_state.value.detectedColorName == null) {
                     mediaStorage.detectDominantColorOffline(savedPath)
                 } else null
@@ -241,8 +326,69 @@ class EditorViewModel(
         }
     }
 
-    fun removeImage(path: String) = mutateAndScheduleDraft {
-        copy(imagePaths = imagePaths.filterNot { it == path })
+    fun removeImage(path: String) {
+        mutateAndScheduleDraft {
+            copy(imagePaths = imagePaths.filterNot { it == path })
+        }
+        if (newlyAddedImagePaths.remove(path)) {
+            viewModelScope.launch { mediaStorage.deleteSafeMediaFile(path) }
+        }
+    }
+
+    fun moveImageUp(index: Int) = mutateAndScheduleDraft {
+        if (index <= 0 || index !in imagePaths.indices) this
+        else copy(imagePaths = imagePaths.toMutableList().apply {
+            val item = removeAt(index)
+            add(index - 1, item)
+        })
+    }
+
+    fun moveImageDown(index: Int) = mutateAndScheduleDraft {
+        if (index < 0 || index >= imagePaths.lastIndex) this
+        else copy(imagePaths = imagePaths.toMutableList().apply {
+            val item = removeAt(index)
+            add(index + 1, item)
+        })
+    }
+
+    fun setCoverImage(index: Int) = mutateAndScheduleDraft {
+        if (index <= 0 || index !in imagePaths.indices) this
+        else copy(imagePaths = imagePaths.toMutableList().apply {
+            val item = removeAt(index)
+            add(0, item)
+        }, infoMessage = "Portada actualizada.")
+    }
+
+    fun applyEditedImage(originalPath: String, tempFile: File) {
+        viewModelScope.launch {
+            val newPath = mediaStorage.commitEditedTempImage(tempFile)
+            if (newPath == null) {
+                _state.update { it.copy(errorMessage = "No se pudo guardar la imagen editada.") }
+                return@launch
+            }
+            newlyAddedImagePaths.add(newPath)
+            val replacedTemp = newlyAddedImagePaths.remove(originalPath)
+            mutateAndScheduleDraft {
+                copy(
+                    imagePaths = imagePaths.map { if (it == originalPath) newPath else it },
+                    infoMessage = "Imagen WebP optimizada y aplicada."
+                )
+            }
+            if (replacedTemp) {
+                mediaStorage.deleteSafeMediaFile(originalPath)
+            }
+        }
+    }
+
+    fun cancelAiRequest(silent: Boolean = false) {
+        val hadJob = activeAiJob?.isActive == true
+        activeAiJob?.cancel()
+        activeAiJob = null
+        if (!silent && hadJob) {
+            _state.update { it.copy(isAiBusy = false, infoMessage = "Operación cancelada.") }
+        } else {
+            _state.update { it.copy(isAiBusy = false) }
+        }
     }
 
     fun detectColorNow() {
@@ -250,46 +396,146 @@ class EditorViewModel(
             _state.update { it.copy(errorMessage = "Agrega primero una imagen para detectar su color.") }
             return
         }
-        viewModelScope.launch {
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
             _state.update { it.copy(isAiBusy = true, errorMessage = null) }
             try {
                 val offlineColor = mediaStorage.detectDominantColorOffline(cover)
+                val clusters = mediaStorage.extractColorClusters(cover)
                 val key = geminiVault.decryptKey()
                 val file = mediaStorage.resolveSafeMediaFile(cover)
-                if (!key.isNullOrBlank() && file != null && file.exists()) {
+                val finalColorName = if (!key.isNullOrBlank() && file != null && file.exists()) {
                     val model = preferences.preferencesFlow.first().geminiModel
                     val res = geminiClient.detectColorNameFromImage(key, model, file)
-                    res.onSuccess { colorName ->
-                        mutateAndScheduleDraft {
-                            copy(
-                                detectedColorName = colorName.trim(),
-                                detectedColorHex = offlineColor?.hex ?: detectedColorHex,
-                                isAiBusy = false,
-                                infoMessage = "Color detectado con Gemini: ${colorName.trim()}"
-                            )
+                    res.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                } else null
+
+                val resolvedName = finalColorName ?: offlineColor?.name
+                // Update incremental RGB color_cache locally (no bitmaps stored)
+                val topCluster = clusters.firstOrNull()
+                if (resolvedName != null && topCluster != null) {
+                    val sig = resolvedName.lowercase(Locale.ROOT).trim()
+                    val existing = repository.getColorCache(sig)
+                    val prevObj = existing?.clustersJson
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                    val prevCount = prevObj?.optInt("n", 0)?.coerceAtLeast(0) ?: 0
+                    val prevR = prevObj?.optInt("r", topCluster.avgR) ?: topCluster.avgR
+                    val prevG = prevObj?.optInt("g", topCluster.avgG) ?: topCluster.avgG
+                    val prevB = prevObj?.optInt("b", topCluster.avgB) ?: topCluster.avgB
+                    val nextCount = (prevCount + 1).coerceAtLeast(1)
+                    val avgR = ((prevR * prevCount) + topCluster.avgR) / nextCount
+                    val avgG = ((prevG * prevCount) + topCluster.avgG) / nextCount
+                    val avgB = ((prevB * prevCount) + topCluster.avgB) / nextCount
+                    val mergedHex = String.format(Locale.US, "#%02X%02X%02X", avgR.coerceIn(0, 255), avgG.coerceIn(0, 255), avgB.coerceIn(0, 255))
+                    val clusterPayload = org.json.JSONObject().apply {
+                        put("r", avgR)
+                        put("g", avgG)
+                        put("b", avgB)
+                        put("n", nextCount)
+                    }.toString()
+                    repository.saveColorCache(
+                        ColorCacheEntity(
+                            signature = sig,
+                            rgbHex = offlineColor?.hex ?: mergedHex,
+                            colorName = resolvedName,
+                            clustersJson = clusterPayload,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+
+                mutateAndScheduleDraft {
+                    copy(
+                        detectedColorName = resolvedName ?: detectedColorName,
+                        detectedColorHex = offlineColor?.hex ?: detectedColorHex,
+                        isAiBusy = false,
+                        infoMessage = when {
+                            finalColorName != null -> "Color detectado con Gemini: $finalColorName"
+                            offlineColor != null -> "Color detectado offline (Palette): ${offlineColor.name}"
+                            else -> "No se pudo detectar el color."
                         }
-                    }.onFailure {
-                        mutateAndScheduleDraft {
-                            copy(
-                                detectedColorName = offlineColor?.name ?: detectedColorName,
-                                detectedColorHex = offlineColor?.hex ?: detectedColorHex,
-                                isAiBusy = false,
-                                infoMessage = "Color detectado offline (Palette): ${offlineColor?.name ?: "Desconocido"}"
-                            )
-                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(isAiBusy = false) }
+                throw e
+            } finally {
+                activeAiJob = null
+            }
+        }
+    }
+
+    fun suggestTagsWithAi(allCatalogTags: List<String>) {
+        val current = _state.value
+        if (current.name.isBlank() && current.description.isBlank()) {
+            _state.update { it.copy(errorMessage = "Escribe un nombre o descripción para sugerir etiquetas.") }
+            return
+        }
+        val haystack = "${current.name} ${current.description}".lowercase(Locale.ROOT)
+        val localMatches = allCatalogTags
+            .filter { tag ->
+                val clean = tag.trim()
+                clean.isNotBlank() &&
+                    current.tags.none { it.equals(clean, ignoreCase = true) } &&
+                    haystack.contains(clean.lowercase(Locale.ROOT))
+            }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .take(6)
+
+        val key = geminiVault.decryptKey()
+        if (key.isNullOrBlank()) {
+            _state.update {
+                it.copy(
+                    suggestedTags = localMatches,
+                    infoMessage = if (localMatches.isNotEmpty()) {
+                        "Etiquetas sugeridas localmente (${localMatches.size})."
+                    } else {
+                        "Sin coincidencias locales. Configura Gemini para sugerencias avanzadas."
                     }
-                } else {
-                    mutateAndScheduleDraft {
-                        copy(
-                            detectedColorName = offlineColor?.name ?: detectedColorName,
-                            detectedColorHex = offlineColor?.hex ?: detectedColorHex,
+                )
+            }
+            return
+        }
+
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
+            _state.update { it.copy(isAiBusy = true, errorMessage = null, suggestedTags = localMatches) }
+            try {
+                val model = preferences.preferencesFlow.first().geminiModel
+                val res = geminiClient.suggestTags(
+                    apiKey = key,
+                    model = model,
+                    productName = current.name,
+                    description = current.description,
+                    existingCatalogTags = allCatalogTags
+                )
+                res.onSuccess { remote ->
+                    val merged = (localMatches + remote)
+                        .filter { cand -> current.tags.none { it.equals(cand, ignoreCase = true) } }
+                        .distinctBy { it.lowercase(Locale.ROOT) }
+                        .take(8)
+                    _state.update {
+                        it.copy(
                             isAiBusy = false,
-                            infoMessage = "Color detectado localmente (Palette): ${offlineColor?.name ?: "Desconocido"}"
+                            suggestedTags = merged,
+                            infoMessage = if (merged.isNotEmpty()) "Sugerencias listas: ${merged.size} etiquetas." else "No se encontraron nuevas etiquetas."
+                        )
+                    }
+                }.onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isAiBusy = false,
+                            suggestedTags = localMatches,
+                            errorMessage = err.message ?: "Error al sugerir etiquetas."
                         )
                     }
                 }
             } catch (e: CancellationException) {
+                _state.update { it.copy(isAiBusy = false) }
                 throw e
+            } finally {
+                activeAiJob = null
             }
         }
     }
@@ -305,7 +551,8 @@ class EditorViewModel(
             _state.update { it.copy(errorMessage = "Configura tu API key en Ajustes → Gemini IA y bóveda.") }
             return
         }
-        viewModelScope.launch {
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
             _state.update { it.copy(isAiBusy = true, errorMessage = null) }
             try {
                 val model = preferences.preferencesFlow.first().geminiModel
@@ -328,7 +575,10 @@ class EditorViewModel(
                     _state.update { it.copy(isAiBusy = false, errorMessage = err.message ?: "Error al consultar Gemini.") }
                 }
             } catch (e: CancellationException) {
+                _state.update { it.copy(isAiBusy = false) }
                 throw e
+            } finally {
+                activeAiJob = null
             }
         }
     }
@@ -344,7 +594,8 @@ class EditorViewModel(
             _state.update { it.copy(errorMessage = "Configura tu API key en Ajustes → Gemini IA y bóveda.") }
             return
         }
-        viewModelScope.launch {
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
             _state.update { it.copy(isAiBusy = true, errorMessage = null) }
             try {
                 val existingGroups = repository.getAllGroupsSnapshot()
@@ -371,7 +622,10 @@ class EditorViewModel(
                     _state.update { it.copy(isAiBusy = false, errorMessage = err.message ?: "Error al sugerir grupo.") }
                 }
             } catch (e: CancellationException) {
+                _state.update { it.copy(isAiBusy = false) }
                 throw e
+            } finally {
+                activeAiJob = null
             }
         }
     }
@@ -428,9 +682,15 @@ class EditorViewModel(
                     },
                     detectedColorHex = s.detectedColorHex,
                     detectedColorName = s.detectedColorName,
-                    updatedAt = System.currentTimeMillis()
+                    sortOrder = s.sortOrder,
+                    createdAt = s.createdAt,
+                    updatedAt = System.currentTimeMillis(),
+                    revision = s.revision,
+                    colorIds = s.colorIds,
+                    legacyMetaJson = s.legacyMetaJson
                 )
                 repository.saveProduct(product)
+                newlyAddedImagePaths.clear()
                 draftSaveJob?.cancel()
                 preferences.clearEditorDraft()
                 _state.update { it.copy(isSaving = false, savedProductId = id) }

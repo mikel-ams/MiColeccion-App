@@ -12,7 +12,8 @@ data class GroupEntity(
     @PrimaryKey val id: String,
     val name: String,
     val sortOrder: Int = 0,
-    val parentId: String? = null
+    val parentId: String? = null,
+    val iconName: String = "Folder"
 )
 
 @Entity(tableName = "providers")
@@ -20,7 +21,9 @@ data class ProviderEntity(
     @PrimaryKey val id: String,
     val name: String,
     val contactNote: String = "",
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val iconName: String = "Store",
+    val accentHex: String? = null
 )
 
 @Entity(
@@ -47,7 +50,10 @@ data class ProductEntity(
     val detectedColorName: String? = null,
     val sortOrder: Int = 0,
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val revision: Int = 0,
+    val colorIdsJson: String = "[]",
+    val legacyMetaJson: String = ""
 )
 
 @Entity(
@@ -70,7 +76,10 @@ data class ProductOptionEntity(
     val stock: Int? = null,
     val featuresJson: String = "[]",
     val sortOrder: Int = 0,
-    val isPlan: Boolean = false
+    val isPlan: Boolean = false,
+    val costText: String = "",
+    val commissionText: String = "",
+    val legacyProviderId: String? = null
 )
 
 @Entity(
@@ -90,7 +99,9 @@ data class ProviderPriceEntity(
     val productId: String,
     val providerId: String,
     val providerName: String,
-    val price: Double
+    val price: Double,
+    val costText: String = "",
+    val commissionText: String = ""
 )
 
 @Entity(
@@ -140,7 +151,27 @@ data class MuseHistoryEntity(
     val itemCount: Int,
     val selectedProductIdsJson: String,
     val selectedOptionIdsJson: String,
-    val summaryText: String
+    val summaryText: String,
+    val deliveredAt: Long? = null,
+    val isArchived: Boolean = false
+)
+
+@Entity(tableName = "color_cache")
+data class ColorCacheEntity(
+    @PrimaryKey val signature: String,
+    val rgbHex: String,
+    val colorName: String,
+    val clustersJson: String,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "daily_suggestion_history",
+    primaryKeys = ["dateKey", "productId"]
+)
+data class DailySuggestionHistoryEntity(
+    val dateKey: String,
+    val productId: String
 )
 
 @Fts4

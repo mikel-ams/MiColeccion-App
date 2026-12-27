@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,8 +53,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
@@ -66,6 +70,7 @@ import androidx.compose.material.icons.rounded.Recycling
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -75,6 +80,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -113,6 +119,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.MediaStorageManager
+import com.example.domain.logic.AdFormatCodec
+import com.example.domain.logic.ParsedAdProduct
 import com.example.domain.logic.PriceFormatter
 import com.example.domain.model.AvailabilityStatus
 import com.example.domain.model.CatalogViewMode
@@ -168,7 +176,10 @@ fun CatalogHomeScreen(
     listState: LazyListState = rememberLazyListState(),
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    onSearchOpenChange: (Boolean) -> Unit = {}
+    onSearchOpenChange: (Boolean) -> Unit = {},
+    onMoveProductUp: (String) -> Unit = {},
+    onMoveProductDown: (String) -> Unit = {},
+    onImportAdProduct: (ParsedAdProduct) -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     val glass = LocalGlassSettings.current
@@ -177,6 +188,9 @@ fun CatalogHomeScreen(
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchOriginIsHeader by remember { mutableStateOf(false) }
     var hasObservedHeaderSwap by remember { mutableStateOf(false) }
+    var showAdImportDialog by remember { mutableStateOf(false) }
+    var adImportText by remember { mutableStateOf("") }
+    var adImportError by remember { mutableStateOf<String?>(null) }
 
     val isInlineSearchVisible by remember(listState) {
         derivedStateOf {
@@ -542,6 +556,24 @@ fun CatalogHomeScreen(
                                 }
                             }
                         }
+                        item(key = "chip_import_ad") {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    adImportError = null
+                                    showAdImportDialog = true
+                                },
+                                label = { Text("Importar anuncio", maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.ContentPaste,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("import_ad_chip")
+                            )
+                        }
                         if (uiState.filter.query.isNotBlank()) {
                             item(key = "chip_active_query") {
                                 FilterChip(
@@ -828,6 +860,21 @@ fun CatalogHomeScreen(
                 )
             }
 
+            val canManualReorder = uiState.filter.sortOption == SortOption.MANUAL &&
+                uiState.filter.query.isBlank() &&
+                uiState.activeFilterCount == 0
+
+            if (canManualReorder && uiState.viewMode == CatalogViewMode.GRID && uiState.filteredProducts.isNotEmpty()) {
+                item(key = "manual_reorder_grid_hint") {
+                    Text(
+                        text = "Orden manual activo: cambia a vista Lista o Compacto para subir o bajar productos.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+
             if (uiState.filteredProducts.isEmpty()) {
                 item(key = "no_matches") {
                     Column(
@@ -885,32 +932,96 @@ fun CatalogHomeScreen(
                     }
 
                     CatalogViewMode.LIST -> {
-                        items(uiState.filteredProducts, key = { "list_${it.id}" }) { product ->
+                        itemsIndexed(uiState.filteredProducts, key = { _, it -> "list_${it.id}" }) { index, product ->
                             val key = "list_${product.id}"
-                            CatalogListRow(
-                                product = product,
-                                mediaStorage = mediaStorage,
-                                onClick = { onOpenProduct(product, key) },
-                                sharedKey = key,
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CatalogListRow(
+                                    product = product,
+                                    mediaStorage = mediaStorage,
+                                    onClick = { onOpenProduct(product, key) },
+                                    sharedKey = key,
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (canManualReorder) {
+                                    Column {
+                                        IconButton(
+                                            onClick = { onMoveProductUp(product.id) },
+                                            enabled = index > 0,
+                                            modifier = Modifier.testTag("move_product_up_${product.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.ArrowUpward,
+                                                contentDescription = "Subir ${product.name}",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onMoveProductDown(product.id) },
+                                            enabled = index < uiState.filteredProducts.lastIndex,
+                                            modifier = Modifier.testTag("move_product_down_${product.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.ArrowDownward,
+                                                contentDescription = "Bajar ${product.name}",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
                     CatalogViewMode.COMPACT -> {
-                        items(uiState.filteredProducts, key = { "compact_${it.id}" }) { product ->
+                        itemsIndexed(uiState.filteredProducts, key = { _, it -> "compact_${it.id}" }) { index, product ->
                             val key = "compact_${product.id}"
-                            CatalogCompactRow(
-                                product = product,
-                                mediaStorage = mediaStorage,
-                                onClick = { onOpenProduct(product, key) },
-                                sharedKey = key,
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CatalogCompactRow(
+                                    product = product,
+                                    mediaStorage = mediaStorage,
+                                    onClick = { onOpenProduct(product, key) },
+                                    sharedKey = key,
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (canManualReorder) {
+                                    IconButton(
+                                        onClick = { onMoveProductUp(product.id) },
+                                        enabled = index > 0,
+                                        modifier = Modifier.testTag("move_compact_up_${product.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ArrowUpward,
+                                            contentDescription = "Subir ${product.name}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveProductDown(product.id) },
+                                        enabled = index < uiState.filteredProducts.lastIndex,
+                                        modifier = Modifier.testTag("move_compact_down_${product.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ArrowDownward,
+                                            contentDescription = "Bajar ${product.name}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1264,6 +1375,63 @@ fun CatalogHomeScreen(
                     }
                 }
             }
+        }
+
+        if (showAdImportDialog) {
+            AlertDialog(
+                onDismissRequest = { showAdImportDialog = false },
+                title = { Text("Importar anuncio") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Pega uno o varios bloques con formato:\n\$15 USD\nProducto. característica 1, característica 2.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = adImportText,
+                            onValueChange = {
+                                adImportText = it
+                                adImportError = null
+                            },
+                            label = { Text("Texto del anuncio") },
+                            minLines = 4,
+                            maxLines = 8,
+                            isError = adImportError != null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("import_ad_textfield")
+                        )
+                        adImportError?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            AdFormatCodec.parse(adImportText)
+                                .onSuccess { parsed ->
+                                    showAdImportDialog = false
+                                    adImportText = ""
+                                    adImportError = null
+                                    onImportAdProduct(parsed)
+                                }
+                                .onFailure { err ->
+                                    adImportError = err.message ?: "Formato de anuncio inválido."
+                                }
+                        },
+                        modifier = Modifier.testTag("confirm_import_ad_button")
+                    ) { Text("Cargar en editor") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAdImportDialog = false }) { Text("Cancelar") }
+                }
+            )
         }
     }
 }

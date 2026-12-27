@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AvailabilityStatus
+import com.example.domain.model.CatalogViewMode
 import com.example.domain.model.CommercialModality
 import com.example.domain.model.EditorDraft
 import com.example.domain.model.ProductCondition
@@ -28,6 +29,7 @@ data class AppPreferences(
     val geminiModel: String = "gemini-2.5-flash",
     val searchHistory: List<String> = emptyList(),
     val defaultSortOption: SortOption = SortOption.UPDATED_DESC,
+    val viewMode: CatalogViewMode = CatalogViewMode.GRID,
     val workspaceFolderUri: String? = null,
     val workspaceFolderName: String? = null
 )
@@ -41,6 +43,7 @@ class PreferencesRepository(private val context: Context) {
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
         val SEARCH_HISTORY = stringPreferencesKey("search_history_json")
         val DEFAULT_SORT = stringPreferencesKey("default_sort")
+        val VIEW_MODE = stringPreferencesKey("view_mode")
         val EDITOR_DRAFT = stringPreferencesKey("active_editor_draft_json")
         val WORKSPACE_FOLDER_URI = stringPreferencesKey("workspace_folder_uri")
         val WORKSPACE_FOLDER_NAME = stringPreferencesKey("workspace_folder_name")
@@ -55,6 +58,10 @@ class PreferencesRepository(private val context: Context) {
             SortOption.valueOf(prefs[Keys.DEFAULT_SORT] ?: SortOption.UPDATED_DESC.name)
         }.getOrDefault(SortOption.UPDATED_DESC)
 
+        val viewMode = runCatching {
+            CatalogViewMode.valueOf(prefs[Keys.VIEW_MODE] ?: CatalogViewMode.GRID.name)
+        }.getOrDefault(CatalogViewMode.GRID)
+
         val history = parseStringList(prefs[Keys.SEARCH_HISTORY])
 
         AppPreferences(
@@ -64,6 +71,7 @@ class PreferencesRepository(private val context: Context) {
             geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-2.5-flash",
             searchHistory = history,
             defaultSortOption = sort,
+            viewMode = viewMode,
             workspaceFolderUri = prefs[Keys.WORKSPACE_FOLDER_URI],
             workspaceFolderName = prefs[Keys.WORKSPACE_FOLDER_NAME]
         )
@@ -91,6 +99,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDefaultSort(option: SortOption) {
         context.dataStore.edit { it[Keys.DEFAULT_SORT] = option.name }
+    }
+
+    suspend fun setViewMode(mode: CatalogViewMode) {
+        context.dataStore.edit { it[Keys.VIEW_MODE] = mode.name }
     }
 
     suspend fun setWorkspaceFolder(uri: String?, name: String?) {

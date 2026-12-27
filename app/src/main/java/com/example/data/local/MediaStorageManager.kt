@@ -4,13 +4,16 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.palette.graphics.Palette
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,6 +29,38 @@ import kotlin.math.roundToInt
 data class DetectedColorInfo(
     val hex: String,
     val name: String
+)
+
+enum class SquarePaddingMode(val label: String) {
+    NONE("Original"),
+    WHITE("Fondo blanco"),
+    BLACK("Fondo negro"),
+    AUTO_AVERAGE("Tono medio")
+}
+
+data class ImageEditOptions(
+    val rotationDegrees: Int = 0,
+    val squarePadding: SquarePaddingMode = SquarePaddingMode.NONE,
+    val webpQuality: Int = 84
+)
+
+data class ImageMeta(
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long
+)
+
+data class ImageEditPreview(
+    val tempFile: File,
+    val meta: ImageMeta
+)
+
+data class ExtractedColorCluster(
+    val colorName: String,
+    val avgR: Int,
+    val avgG: Int,
+    val avgB: Int,
+    val sampleCount: Int
 )
 
 /**
@@ -48,12 +83,21 @@ class MediaStorageManager(
         File(context.cacheDir, "muse").apply { if (!exists()) mkdirs() }
     }
 
+    val imageEditCacheDir: File by lazy {
+        File(context.cacheDir, "image_edit").apply { if (!exists()) mkdirs() }
+    }
+
     fun resolveSafeMediaFile(relativePath: String): File? {
-        if (relativePath.isBlank()) return null
-        val sanitized = relativePath.substringAfterLast('/').substringAfterLast('\\').trim()
-        if (sanitized.isBlank() || sanitized.contains("..")) return null
+        if (relativePath.isBlank() || relativePath.contains('\u0000')) return null
+        if (relativePath.matches(Regex("^[a-zA-Z]:.*"))) return null
+        val normalized = relativePath.replace('\\', '/').trim()
+        val segments = normalized.split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty() || segments.any { it == ".." || it == "." }) return null
+        // Catalog media is stored flat in mediaDir by file name.
+        val fileName = segments.last()
+        if (fileName.isBlank() || fileName == "." || fileName == "..") return null
         val baseCanonical = mediaDir.canonicalFile
-        val target = File(baseCanonical, sanitized).canonicalFile
+        val target = File(baseCanonical, fileName).canonicalFile
         return if (target.path.startsWith(baseCanonical.path + File.separator)) target else null
     }
 
@@ -69,8 +113,11 @@ class MediaStorageManager(
      */
     suspend fun saveStreamToCatalogMedia(inputStream: InputStream, originalName: String): String? =
         withContext(ioDispatcher) {
-            val base = originalName.substringAfterLast('/').substringAfterLast('\\').trim()
-            if (base.isBlank() || base.contains("..")) return@withContext null
+            if (originalName.isBlank() || originalName.contains('\u0000')) return@withContext null
+            val normalized = originalName.replace('\\', '/').trim()
+            val segments = normalized.split('/').filter { it.isNotEmpty() }
+            if (segments.isEmpty() || segments.any { it == ".." || it == "." }) return@withContext null
+            val base = segments.last()
             val ext = base.substringAfterLast('.', "").lowercase(Locale.ROOT)
             val stem = base.substringBeforeLast('.')
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -138,19 +185,164 @@ class MediaStorageManager(
             ) ?: return@withContext null
 
             val scaled = scaleDownIfNeeded(decoded, MAX_DIMENSION_PX)
-            val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Bitmap.CompressFormat.WEBP_LOSSY
-            } else {
-                @Suppress("DEPRECATION")
-                Bitmap.CompressFormat.WEBP
-            }
             FileOutputStream(target).use { out ->
-                scaled.compress(format, 84, out)
+                scaled.compress(webpCompressFormat(), 84, out)
             }
             if (scaled !== decoded) scaled.recycle()
             decoded.recycle()
             fileName
         }
+
+    suspend fun getImageMeta(relativePath: String): ImageMeta? = withContext(ioDispatcher) {
+        val file = resolveSafeMediaFile(relativePath) ?: return@withContext null
+        if (!file.exists()) return@withContext null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+        ImageMeta(bounds.outWidth, bounds.outHeight, file.length())
+    }
+
+    /**
+     * Renders an edited preview to `cacheDir/image_edit/` without touching the original file.
+     */
+    suspend fun renderEditedPreview(
+        relativePath: String,
+        options: ImageEditOptions
+    ): ImageEditPreview? = withContext(ioDispatcher) {
+        val source = resolveSafeMediaFile(relativePath) ?: return@withContext null
+        if (!source.exists()) return@withContext null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(source.absolutePath, bounds)
+        val maxDim = max(bounds.outWidth, bounds.outHeight)
+        val sampleSize = if (maxDim > MAX_DIMENSION_PX) {
+            var s = 1
+            while (maxDim / (s * 2) >= MAX_DIMENSION_PX) s *= 2
+            s
+        } else 1
+
+        var current = BitmapFactory.decodeFile(
+            source.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        ) ?: return@withContext null
+
+        try {
+            val normalizedRot = ((options.rotationDegrees % 360) + 360) % 360
+            if (normalizedRot != 0) {
+                val matrix = Matrix().apply { postRotate(normalizedRot.toFloat()) }
+                val rotated = Bitmap.createBitmap(current, 0, 0, current.width, current.height, matrix, true)
+                if (rotated !== current) current.recycle()
+                current = rotated
+            }
+
+            if (options.squarePadding != SquarePaddingMode.NONE && current.width != current.height) {
+                val side = max(current.width, current.height)
+                val bgColor = when (options.squarePadding) {
+                    SquarePaddingMode.WHITE -> Color.WHITE
+                    SquarePaddingMode.BLACK -> Color.BLACK
+                    SquarePaddingMode.AUTO_AVERAGE -> computeBorderAverageColor(current)
+                    SquarePaddingMode.NONE -> Color.TRANSPARENT
+                }
+                val squared = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(squared)
+                canvas.drawColor(bgColor)
+                val left = (side - current.width) / 2f
+                val top = (side - current.height) / 2f
+                canvas.drawBitmap(current, left, top, null)
+                current.recycle()
+                current = squared
+            }
+
+            val scaled = scaleDownIfNeeded(current, MAX_DIMENSION_PX)
+            if (scaled !== current) {
+                current.recycle()
+                current = scaled
+            }
+
+            if (!imageEditCacheDir.exists()) imageEditCacheDir.mkdirs()
+            val tempFile = File(imageEditCacheDir, "preview_${UUID.randomUUID().toString().take(10)}.webp")
+            val quality = options.webpQuality.coerceIn(70, 92)
+            FileOutputStream(tempFile).use { out ->
+                current.compress(webpCompressFormat(), quality, out)
+            }
+            ImageEditPreview(
+                tempFile = tempFile,
+                meta = ImageMeta(current.width, current.height, tempFile.length())
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            if (!current.isRecycled) current.recycle()
+        }
+    }
+
+    /**
+     * Copies a verified temp preview into `catalog_media/` as a new WebP filename so the
+     * original saved photo remains intact if the user cancels the product editor.
+     */
+    suspend fun commitEditedTempImage(tempFile: File): String? = withContext(ioDispatcher) {
+        if (!tempFile.exists()) return@withContext null
+        val editBase = imageEditCacheDir.canonicalFile.path + File.separator
+        if (!tempFile.canonicalFile.path.startsWith(editBase)) return@withContext null
+        val newName = "img_${UUID.randomUUID().toString().take(12)}.webp"
+        val dest = resolveSafeMediaFile(newName) ?: return@withContext null
+        return@withContext try {
+            tempFile.inputStream().use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            tempFile.delete()
+            newName
+        } catch (e: CancellationException) {
+            dest.delete()
+            throw e
+        } catch (_: Exception) {
+            dest.delete()
+            null
+        }
+    }
+
+    fun deleteSafeMediaFile(relativePath: String): Boolean {
+        val target = resolveSafeMediaFile(relativePath) ?: return false
+        return if (target.exists() && target.isFile) target.delete() else false
+    }
+
+    suspend fun countOrphanMedia(referencedPaths: Set<String>): Int = withContext(ioDispatcher) {
+        val allowed = referencedPaths.mapNotNull { resolveSafeMediaFile(it)?.name }.toSet()
+        mediaDir.listFiles().orEmpty().count { it.isFile && it.name !in allowed }
+    }
+
+    suspend fun cleanupOrphanMedia(referencedPaths: Set<String>): Int = withContext(ioDispatcher) {
+        val allowed = referencedPaths.mapNotNull { resolveSafeMediaFile(it)?.name }.toSet()
+        var deleted = 0
+        mediaDir.listFiles().orEmpty().forEach { file ->
+            if (file.isFile && file.name !in allowed && file.delete()) {
+                deleted++
+            }
+        }
+        deleted
+    }
+
+    suspend fun countMediaFiles(): Int = withContext(ioDispatcher) {
+        mediaDir.listFiles().orEmpty().count { it.isFile }
+    }
+
+    suspend fun calculateMediaUsageBytes(): Long = withContext(ioDispatcher) {
+        dirSize(mediaDir)
+    }
+
+    suspend fun calculateCacheUsageBytes(): Long = withContext(ioDispatcher) {
+        dirSize(exportsCacheDir) + dirSize(museCacheDir) + dirSize(imageEditCacheDir)
+    }
+
+    suspend fun clearTempCaches(): Long = withContext(ioDispatcher) {
+        val before = calculateCacheUsageBytes()
+        listOf(exportsCacheDir, museCacheDir, imageEditCacheDir).forEach { dir ->
+            dir.listFiles().orEmpty().forEach { it.deleteRecursively() }
+            if (!dir.exists()) dir.mkdirs()
+        }
+        before
+    }
 
     suspend fun detectDominantColorOffline(relativePath: String): DetectedColorInfo? =
         withContext(ioDispatcher) {
@@ -167,6 +359,42 @@ class MediaStorageManager(
                 )
                 val hex = String.format("#%06X", 0xFFFFFF and rgb)
                 DetectedColorInfo(hex = hex, name = approximateColorName(rgb))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+    /**
+     * Extracts compact local RGB clusters (no bitmaps stored) for `color_cache`.
+     */
+    suspend fun extractColorClusters(relativePath: String): List<ExtractedColorCluster> =
+        withContext(ioDispatcher) {
+            val file = resolveSafeMediaFile(relativePath) ?: return@withContext emptyList()
+            if (!file.exists()) return@withContext emptyList()
+            val bitmap = BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = 8 }
+            ) ?: return@withContext emptyList()
+            try {
+                val palette = Palette.from(bitmap).maximumColorCount(8).generate()
+                val grouped = linkedMapOf<String, MutableList<Palette.Swatch>>()
+                palette.swatches.forEach { swatch ->
+                    val name = approximateColorName(swatch.rgb)
+                    grouped.getOrPut(name) { mutableListOf() }.add(swatch)
+                }
+                grouped.map { (name, swatches) ->
+                    val total = swatches.sumOf { it.population }.coerceAtLeast(1)
+                    val avgR = (swatches.sumOf { Color.red(it.rgb) * it.population } / total).coerceIn(0, 255)
+                    val avgG = (swatches.sumOf { Color.green(it.rgb) * it.population } / total).coerceIn(0, 255)
+                    val avgB = (swatches.sumOf { Color.blue(it.rgb) * it.population } / total).coerceIn(0, 255)
+                    ExtractedColorCluster(
+                        colorName = name,
+                        avgR = avgR,
+                        avgG = avgG,
+                        avgB = avgB,
+                        sampleCount = total
+                    )
+                }.sortedByDescending { it.sampleCount }
             } finally {
                 bitmap.recycle()
             }
@@ -236,6 +464,49 @@ class MediaStorageManager(
             sourceFile.copyTo(File(destDir, safeName), overwrite = true)
             true
         }
+    }
+
+    private fun webpCompressFormat(): Bitmap.CompressFormat =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+
+    private fun dirSize(dir: File): Long =
+        dir.listFiles().orEmpty().sumOf { file ->
+            if (file.isDirectory) dirSize(file) else file.length()
+        }
+
+    private fun computeBorderAverageColor(bitmap: Bitmap): Int {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return Color.WHITE
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var count = 0L
+        val stepX = (w / 16).coerceAtLeast(1)
+        val stepY = (h / 16).coerceAtLeast(1)
+        for (x in 0 until w step stepX) {
+            val top = bitmap.getPixel(x, 0)
+            val bot = bitmap.getPixel(x, h - 1)
+            r += Color.red(top) + Color.red(bot)
+            g += Color.green(top) + Color.green(bot)
+            b += Color.blue(top) + Color.blue(bot)
+            count += 2
+        }
+        for (y in 0 until h step stepY) {
+            val left = bitmap.getPixel(0, y)
+            val right = bitmap.getPixel(w - 1, y)
+            r += Color.red(left) + Color.red(right)
+            g += Color.green(left) + Color.green(right)
+            b += Color.blue(left) + Color.blue(right)
+            count += 2
+        }
+        if (count == 0L) return Color.WHITE
+        return Color.rgb((r / count).toInt(), (g / count).toInt(), (b / count).toInt())
     }
 
     private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {

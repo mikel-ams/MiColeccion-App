@@ -26,6 +26,9 @@ data class ParsedCatalogBundle(
     val groups: List<CatalogGroup>,
     val providers: List<CatalogProvider>,
     val colors: List<ColorDefinition> = emptyList(),
+    val tagsCatalog: List<String> = emptyList(),
+    val customProductOrder: List<String> = emptyList(),
+    val rawSettingsJson: String? = null,
     val warnings: List<String> = emptyList()
 )
 
@@ -33,10 +36,12 @@ data class ParsedCatalogBundle(
  * Parses and serializes Mi Colección v1.13.3 `datos/` archives and workspace folders.
  *
  * Faithful to `scripts/storage.js` & `scripts/service-plans.js`:
- * - Supports separate config files: `grupos.json`, `proveedores.json`, `colores.json`, `manifest.json`.
+ * - Supports separate config files: `grupos.json`, `proveedores.json`, `colores.json`, `etiquetas.json`,
+ *   `orden-productos.json`, `ajustes.json`, and `manifest.json`.
  * - Supports JSON frontmatter inside `--- { ... } ---` (the exact format in `datos.zip`),
  *   plus fallback YAML-like frontmatter for legacy bundles.
- * - Maps `offers` -> `providerPrices` & general `providerIds` (without exposing cost/commission).
+ * - Preserves internal round-trip fields (`revision`, `colorIds`, `cost`, `commission`, `plan.provider`)
+ *   without ever exposing cost/commission in UI listings or Muse packages.
  * - Maps `planMode` (`single`/`variants`/`profiles`) + `plans` -> `ProductOption` list,
  *   promoting any legacy `plan.provider` to the product's `providerIds`.
  * - Maps `images` objects (`{ src, name }`) by basename so legacy `/Anuncios-Local/datos/imagenes/...`
@@ -51,12 +56,17 @@ object MarkdownManifestParser {
         knownImagePaths: Set<String> = emptySet(),
         gruposJson: String? = null,
         proveedoresJson: String? = null,
-        coloresJson: String? = null
+        coloresJson: String? = null,
+        etiquetasJson: String? = null,
+        ordenProductosJson: String? = null,
+        ajustesJson: String? = null
     ): ParsedCatalogBundle {
         val warnings = mutableListOf<String>()
         val groupsMap = linkedMapOf<String, CatalogGroup>()
         val providersMap = linkedMapOf<String, CatalogProvider>()
         val colorsMap = linkedMapOf<String, ColorDefinition>()
+        val tagsCatalog = linkedSetOf<String>()
+        val customOrderIds = mutableListOf<String>()
         val products = mutableListOf<Product>()
 
         // 1. Parse separate config JSON files (real Mi Colección v1.13.3 format)
@@ -68,6 +78,12 @@ object MarkdownManifestParser {
         }
         if (!coloresJson.isNullOrBlank()) {
             parseColorsArray(coloresJson, colorsMap, warnings)
+        }
+        if (!etiquetasJson.isNullOrBlank()) {
+            parseTagsCatalog(etiquetasJson, tagsCatalog, warnings)
+        }
+        if (!ordenProductosJson.isNullOrBlank()) {
+            parseProductOrderJson(ordenProductosJson, customOrderIds, warnings)
         }
 
         // 2. Also support unified manifest.json format (backwards compatibility)
@@ -129,11 +145,26 @@ object MarkdownManifestParser {
                 }
             }
 
+        // 4. Apply custom product order from `orden-productos.json` if present
+        val orderedProducts = if (customOrderIds.isNotEmpty()) {
+            val rank = customOrderIds.withIndex().associate { (idx, pid) -> pid to idx }
+            products.mapIndexed { idx, p ->
+                val customIdx = rank[p.id]
+                if (customIdx != null) p.copy(sortOrder = customIdx)
+                else p.copy(sortOrder = customOrderIds.size + idx)
+            }
+        } else {
+            products
+        }
+
         return ParsedCatalogBundle(
-            products = products,
+            products = orderedProducts,
             groups = groupsMap.values.toList(),
             providers = providersMap.values.toList(),
             colors = colorsMap.values.toList(),
+            tagsCatalog = tagsCatalog.toList(),
+            customProductOrder = customOrderIds.toList(),
+            rawSettingsJson = ajustesJson?.stripBom()?.takeIf { it.isNotBlank() },
             warnings = warnings
         )
     }
@@ -250,7 +281,7 @@ object MarkdownManifestParser {
             }
         }
 
-        // Offers -> providerPrices (never exposing cost or commission!)
+        // Offers -> providerPrices (cost/commission kept internally for round-trip, never shown in UI/Muse)
         val providerPrices = mutableListOf<ProviderPrice>()
         obj.optJSONArray("offers")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -262,7 +293,15 @@ object MarkdownManifestParser {
                 val offerPrice = parseJsonPositiveDouble(offer.opt("price"))
                 if (offerPrice != null) {
                     providerPrices.removeAll { it.providerId == pId }
-                    providerPrices.add(ProviderPrice(pId, pName, offerPrice))
+                    providerPrices.add(
+                        ProviderPrice(
+                            providerId = pId,
+                            providerName = pName,
+                            price = offerPrice,
+                            costText = offer.optString("cost", "").trim(),
+                            commissionText = offer.optString("commission", "").trim()
+                        )
+                    )
                 }
             }
         }
@@ -274,7 +313,15 @@ object MarkdownManifestParser {
                 val price = parseJsonPositiveDouble(pp.opt("price")) ?: continue
                 val pName = pp.optString("providerName").ifBlank { providersMap[pId]?.name ?: pId }
                 providerPrices.removeAll { it.providerId == pId }
-                providerPrices.add(ProviderPrice(pId, pName, price))
+                providerPrices.add(
+                    ProviderPrice(
+                        providerId = pId,
+                        providerName = pName,
+                        price = price,
+                        costText = pp.optString("cost", "").trim(),
+                        commissionText = pp.optString("commission", "").trim()
+                    )
+                )
             }
         }
 
@@ -331,7 +378,10 @@ object MarkdownManifestParser {
                         stock = stockVal,
                         features = oFeatures,
                         sortOrder = o.optInt("sortOrder", i),
-                        isPlan = isPlan
+                        isPlan = isPlan,
+                        costText = o.optString("cost", "").trim(),
+                        commissionText = o.optString("commission", "").trim(),
+                        legacyProviderId = legacyOptProv.takeIf { it.isNotBlank() && it != "null" }
                     )
                 )
             }
@@ -385,20 +435,24 @@ object MarkdownManifestParser {
             }
         }
 
-        // Color resolution via `colores.json`
+        // Color resolution via `colores.json` (preserving all colorIds for round-trip)
+        val parsedColorIds = mutableListOf<String>()
+        obj.optJSONArray("colors")?.let { colorsArr ->
+            for (i in 0 until colorsArr.length()) {
+                val cId = colorsArr.optString(i).trim()
+                if (cId.isNotBlank() && !parsedColorIds.contains(cId)) parsedColorIds.add(cId)
+            }
+        }
         var colorHex = obj.optString("detectedColorHex").takeIf { it.isNotBlank() }
         var colorName = obj.optString("detectedColorName").takeIf { it.isNotBlank() }
-        if (colorName == null) {
-            val colorsArr = obj.optJSONArray("colors")
-            if (colorsArr != null && colorsArr.length() > 0) {
-                val firstId = colorsArr.optString(0).trim()
-                val def = colorsMap[firstId]
-                if (def != null) {
-                    colorHex = def.hex
-                    colorName = def.name
-                } else if (firstId.isNotBlank()) {
-                    colorName = firstId.replace("-", " ").replaceFirstChar { it.uppercase() }
-                }
+        if (colorName == null && parsedColorIds.isNotEmpty()) {
+            val firstId = parsedColorIds.first()
+            val def = colorsMap[firstId]
+            if (def != null) {
+                colorHex = def.hex
+                colorName = def.name
+            } else {
+                colorName = firstId.replace("-", " ").replaceFirstChar { it.uppercase() }
             }
         }
 
@@ -410,6 +464,25 @@ object MarkdownManifestParser {
 
         val createdAt = parseTimestamp(obj.opt("created"), obj.optLong("createdAt", System.currentTimeMillis()))
         val updatedAt = parseTimestamp(obj.opt("updated"), obj.optLong("updatedAt", createdAt))
+        val revision = obj.optInt("revision", 0)
+
+        // Preserve any extra unknown metadata keys for lossless round-trip
+        val knownKeys = setOf(
+            "id", "title", "name", "nombre", "condition", "inStock", "availability", "features",
+            "tags", "shortDescription", "group", "groupId", "grupo", "groupName", "provider",
+            "providerIds", "providers", "offers", "providerPrices", "planMode", "modality",
+            "modalidad", "plans", "options", "images", "colors", "detectedColorHex",
+            "detectedColorName", "price", "primaryPrice", "currency", "description", "created",
+            "createdAt", "updated", "updatedAt", "sortOrder", "revision"
+        )
+        val extraMeta = JSONObject()
+        val keysIt = obj.keys()
+        while (keysIt.hasNext()) {
+            val k = keysIt.next()
+            if (k !in knownKeys && !obj.isNull(k)) {
+                extraMeta.put(k, obj.opt(k))
+            }
+        }
 
         return Product(
             id = id,
@@ -431,7 +504,10 @@ object MarkdownManifestParser {
             detectedColorName = colorName,
             sortOrder = obj.optInt("sortOrder", fallbackOrder),
             createdAt = createdAt,
-            updatedAt = updatedAt
+            updatedAt = updatedAt,
+            revision = revision,
+            colorIds = parsedColorIds,
+            legacyMetaJson = if (extraMeta.length() > 0) extraMeta.toString() else ""
         )
     }
 
@@ -451,7 +527,8 @@ object MarkdownManifestParser {
                         val id = item.optString("id").ifBlank { slugify(name) }
                         val rawParent = if (item.isNull("parentId")) null else item.optString("parentId").trim().ifBlank { null }
                         val parentId = rawParent?.takeIf { it != id && !it.equals("null", ignoreCase = true) }
-                        map[id] = CatalogGroup(id, name, item.optInt("sortOrder", map.size), parentId)
+                        val iconName = item.optString("icon", "Folder").trim().ifBlank { "Folder" }
+                        map[id] = CatalogGroup(id, name, item.optInt("sortOrder", map.size), parentId, iconName)
                     }
                 }
                 is String -> if (item.isNotBlank()) {
@@ -476,11 +553,15 @@ object MarkdownManifestParser {
                     val name = item.optString("name").ifBlank { item.optString("id") }.trim()
                     if (name.isNotBlank()) {
                         val id = item.optString("id").ifBlank { slugify(name) }
+                        val iconName = item.optString("icon", "Store").trim().ifBlank { "Store" }
+                        val accentHex = item.optString("color", "").trim().takeIf { it.isNotBlank() && it != "null" }
                         map[id] = CatalogProvider(
                             id = id,
                             name = name,
                             contactNote = item.optString("contact", item.optString("note", "")),
-                            sortOrder = item.optInt("sortOrder", map.size)
+                            sortOrder = item.optInt("sortOrder", map.size),
+                            iconName = iconName,
+                            accentHex = accentHex
                         )
                     }
                 }
@@ -505,6 +586,51 @@ object MarkdownManifestParser {
                 }
             }
         }.onFailure { warnings.add("No se pudo leer colores.json: ${it.message}") }
+    }
+
+    private fun parseTagsCatalog(raw: String, out: MutableSet<String>, warnings: MutableList<String>) {
+        runCatching {
+            val arr = JSONArray(raw.stripBom())
+            for (i in 0 until arr.length()) {
+                val t = arr.optString(i).trim()
+                if (t.isNotBlank()) out.add(t)
+            }
+        }.onFailure { warnings.add("No se pudo leer etiquetas.json: ${it.message}") }
+    }
+
+    private fun parseProductOrderJson(raw: String, outIds: MutableList<String>, warnings: MutableList<String>) {
+        runCatching {
+            val cleaned = raw.stripBom().trim()
+            if (cleaned.startsWith("[")) {
+                val arr = JSONArray(cleaned)
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let(outIds::add)
+                }
+                return@runCatching
+            }
+            val obj = JSONObject(cleaned)
+            val custom = obj.opt("custom")
+            when (custom) {
+                is JSONArray -> {
+                    for (i in 0 until custom.length()) {
+                        custom.optString(i).trim().takeIf { it.isNotBlank() }?.let(outIds::add)
+                    }
+                }
+                is JSONObject -> {
+                    val primaryArr = custom.optJSONArray("all")
+                        ?: custom.optJSONArray("global")
+                        ?: run {
+                            val keys = custom.keys()
+                            if (keys.hasNext()) custom.optJSONArray(keys.next()) else null
+                        }
+                    if (primaryArr != null) {
+                        for (i in 0 until primaryArr.length()) {
+                            primaryArr.optString(i).trim().takeIf { it.isNotBlank() }?.let(outIds::add)
+                        }
+                    }
+                }
+            }
+        }.onFailure { warnings.add("No se pudo leer orden-productos.json: ${it.message}") }
     }
 
     private fun ensureProvider(rawRef: String, providersMap: MutableMap<String, CatalogProvider>): String? {
@@ -587,16 +713,34 @@ object MarkdownManifestParser {
      */
     fun toMarkdown(product: Product): String {
         val meta = JSONObject().apply {
+            if (product.legacyMetaJson.isNotBlank()) {
+                runCatching {
+                    val extra = JSONObject(product.legacyMetaJson)
+                    val it = extra.keys()
+                    while (it.hasNext()) {
+                        val k = it.next()
+                        put(k, extra.opt(k))
+                    }
+                }
+            }
             put("id", product.id)
+            put("revision", product.revision)
             put("condition", product.condition.code)
             put("inStock", product.availability != AvailabilityStatus.OUT_OF_STOCK)
             put("availability", product.availability.code)
             put("title", product.name)
             put("features", product.tags.joinToString(" • "))
             put("tags", JSONArray(product.tags))
-            product.detectedColorName?.let { put("colors", JSONArray().put(slugify(it))) } ?: put("colors", JSONArray())
+            val exportColors = if (product.colorIds.isNotEmpty()) {
+                product.colorIds
+            } else {
+                listOfNotNull(product.detectedColorName?.let { slugify(it) })
+            }
+            put("colors", JSONArray(exportColors))
             put("price", product.primaryPrice?.let { formatNumberString(it) } ?: "")
             put("currency", product.currency)
+            product.detectedColorHex?.let { put("detectedColorHex", it) }
+            product.detectedColorName?.let { put("detectedColorName", it) }
             product.groupId?.let { put("group", it) }
             product.providerIds.firstOrNull()?.let { put("provider", it) }
             val offersArr = JSONArray()
@@ -604,8 +748,8 @@ object MarkdownManifestParser {
                 offersArr.put(JSONObject().apply {
                     put("provider", pp.providerId)
                     put("price", formatNumberString(pp.price))
-                    put("cost", "")
-                    put("commission", "")
+                    put("cost", pp.costText)
+                    put("commission", pp.commissionText)
                 })
             }
             put("offers", offersArr)
@@ -623,9 +767,13 @@ object MarkdownManifestParser {
                     put("id", opt.id)
                     put("name", opt.name)
                     put("price", formatNumberString(opt.price))
+                    put("cost", opt.costText)
+                    put("commission", opt.commissionText)
+                    opt.legacyProviderId?.let { put("provider", it) }
                     put("description", opt.features.joinToString(" • "))
                     put("tags", JSONArray(opt.features))
                     put("inStock", opt.stock != 0)
+                    opt.stock?.let { put("stock", it) }
                 })
             }
             put("plans", plansArr)
@@ -637,6 +785,7 @@ object MarkdownManifestParser {
                 })
             }
             put("images", imgsArr)
+            put("sortOrder", product.sortOrder)
             put("created", Instant.ofEpochMilli(product.createdAt).toString())
             put("updated", Instant.ofEpochMilli(product.updatedAt).toString())
         }
@@ -658,7 +807,7 @@ object MarkdownManifestParser {
             arr.put(JSONObject().apply {
                 put("id", g.id)
                 put("name", g.name)
-                put("icon", "Folder")
+                put("icon", g.iconName.ifBlank { "Folder" })
                 put("parentId", g.parentId ?: JSONObject.NULL)
                 put("sortOrder", g.sortOrder)
             })
@@ -673,12 +822,62 @@ object MarkdownManifestParser {
                 put("id", p.id)
                 put("name", p.name)
                 put("note", p.contactNote)
-                put("icon", "Store")
+                put("icon", p.iconName.ifBlank { "Store" })
+                p.accentHex?.let { put("color", it) }
                 put("sortOrder", p.sortOrder)
             })
         }
         return arr.toString(2)
     }
+
+    fun toTagsJson(products: List<Product>): String {
+        val uniqueTags = products.flatMap { it.tags }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        return JSONArray(uniqueTags).toString(2)
+    }
+
+    fun toProductOrderJson(products: List<Product>): String {
+        val orderedIds = products
+            .sortedWith(compareBy<Product> { it.sortOrder }.thenByDescending { it.updatedAt })
+            .map { it.id }
+        return JSONObject().apply {
+            put("modes", JSONObject())
+            put("custom", JSONObject().put("all", JSONArray(orderedIds)))
+        }.toString(2)
+    }
+
+    fun toColorsJson(products: List<Product>): String {
+        val seen = linkedMapOf<String, JSONObject>()
+        products.forEach { p ->
+            val name = p.detectedColorName?.trim().orEmpty()
+            val hex = p.detectedColorHex?.trim().orEmpty().ifBlank { "#888888" }
+            if (name.isNotBlank()) {
+                val id = p.colorIds.firstOrNull()?.ifBlank { slugify(name) } ?: slugify(name)
+                seen.putIfAbsent(
+                    id,
+                    JSONObject().apply {
+                        put("id", id)
+                        put("name", name)
+                        put("hex", hex)
+                    }
+                )
+            }
+        }
+        return JSONArray(seen.values.toList()).toString(2)
+    }
+
+    fun toSettingsJson(theme: String = "dark", glass: String = "liquid"): String =
+        JSONObject().apply {
+            put("columns", 2)
+            put("desktopColumns", 4)
+            put("mobileColumns", 2)
+            put("theme", theme)
+            put("glass", glass)
+            put("design", "expressive")
+        }.toString(2)
 
     fun toManifestJson(
         products: List<Product>,

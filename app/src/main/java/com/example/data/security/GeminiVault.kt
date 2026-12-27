@@ -2,13 +2,16 @@ package com.example.data.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -31,6 +34,9 @@ class GeminiVault(private val context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    @Volatile
+    private var lastDecryptKeyInvalidated: Boolean = false
+
     fun getBiometricStatus(): BiometricStatus {
         val manager = BiometricManager.from(context)
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
@@ -47,14 +53,30 @@ class GeminiVault(private val context: Context) {
         !prefs.getString(KEY_CIPHERTEXT, null).isNullOrBlank() &&
             !prefs.getString(KEY_IV, null).isNullOrBlank()
 
+    fun isKeyInvalidated(): Boolean = lastDecryptKeyInvalidated
+
     fun saveKey(rawKey: String) {
         val cleaned = rawKey.trim()
         require(cleaned.length >= 16) { "La API key parece demasiado corta." }
-        val secretKey = getOrCreateSecretKey()
+        val secretKey = try {
+            getOrCreateSecretKey()
+        } catch (_: UnrecoverableKeyException) {
+            deleteKeyStoreEntry()
+            getOrCreateSecretKey()
+        }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            deleteKeyStoreEntry()
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        } catch (_: InvalidKeyException) {
+            deleteKeyStoreEntry()
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        }
         val encrypted = cipher.doFinal(cleaned.toByteArray(Charsets.UTF_8))
         val iv = cipher.iv
+        lastDecryptKeyInvalidated = false
         prefs.edit()
             .putString(KEY_CIPHERTEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .putString(KEY_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
@@ -67,17 +89,30 @@ class GeminiVault(private val context: Context) {
     fun decryptKey(): String? {
         val ctBase64 = prefs.getString(KEY_CIPHERTEXT, null) ?: return null
         val ivBase64 = prefs.getString(KEY_IV, null) ?: return null
-        return runCatching {
+        return try {
             val secretKey = getOrCreateSecretKey()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             val iv = Base64.decode(ivBase64, Base64.NO_WRAP)
             cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
             val plainBytes = cipher.doFinal(Base64.decode(ctBase64, Base64.NO_WRAP))
+            lastDecryptKeyInvalidated = false
             String(plainBytes, Charsets.UTF_8)
-        }.getOrNull()
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            lastDecryptKeyInvalidated = true
+            null
+        } catch (_: UnrecoverableKeyException) {
+            lastDecryptKeyInvalidated = true
+            null
+        } catch (_: InvalidKeyException) {
+            lastDecryptKeyInvalidated = true
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun clearKey() {
+        lastDecryptKeyInvalidated = false
         prefs.edit()
             .remove(KEY_CIPHERTEXT)
             .remove(KEY_IV)
@@ -123,6 +158,15 @@ class GeminiVault(private val context: Context) {
             )
             .build()
         prompt.authenticate(info)
+    }
+
+    private fun deleteKeyStoreEntry() {
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+            }
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {

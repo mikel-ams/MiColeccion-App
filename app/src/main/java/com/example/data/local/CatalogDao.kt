@@ -136,6 +136,36 @@ interface CatalogDao {
     @Query("DELETE FROM muse_history WHERE id = :id")
     suspend fun deleteMuseHistoryById(id: String)
 
+    @Query("UPDATE muse_history SET deliveredAt = :deliveredAt WHERE id = :id")
+    suspend fun setMuseDeliveredAt(id: String, deliveredAt: Long?)
+
+    @Query("UPDATE muse_history SET isArchived = :archived WHERE id = :id")
+    suspend fun setMuseArchived(id: String, archived: Boolean)
+
+    @Query("UPDATE products SET sortOrder = :sortOrder WHERE id = :id")
+    suspend fun updateProductSortOrder(id: String, sortOrder: Int)
+
+    @Query("SELECT COUNT(*) FROM products_fts")
+    suspend fun getFtsRowCount(): Int
+
+    @Query("SELECT * FROM color_cache WHERE signature = :signature LIMIT 1")
+    suspend fun getColorCache(signature: String): ColorCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertColorCache(entry: ColorCacheEntity)
+
+    @Query("DELETE FROM color_cache")
+    suspend fun clearColorCache()
+
+    @Query("SELECT productId FROM daily_suggestion_history WHERE dateKey >= :sinceDateKey AND dateKey < :beforeDateKey")
+    suspend fun getSuggestedProductIdsBetween(sinceDateKey: String, beforeDateKey: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDailySuggestions(entries: List<DailySuggestionHistoryEntity>)
+
+    @Query("DELETE FROM daily_suggestion_history WHERE dateKey < :cutoffDateKey")
+    suspend fun pruneDailySuggestionsBefore(cutoffDateKey: String)
+
     @Transaction
     suspend fun saveProductGraph(
         product: ProductEntity,

@@ -38,16 +38,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -86,6 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.MediaStorageManager
 import com.example.domain.logic.PriceFormatter
+import com.example.domain.model.CatalogLimits
 import com.example.domain.model.CommercialModality
 import com.example.domain.model.MuseExportRecord
 import com.example.domain.model.Product
@@ -97,6 +104,7 @@ import com.example.ui.theme.PriceMonoMedium
 import com.example.ui.theme.TechMonoStyle
 import com.example.ui.theme.glassTopHighlight
 import com.example.ui.theme.liquidGlass
+import com.example.ui.viewmodel.MuseHistoryFilter
 import com.example.ui.viewmodel.MuseUiState
 import com.example.ui.viewmodel.ZipAndMuseViewModel
 import dev.chrisbanes.haze.hazeSource
@@ -141,6 +149,17 @@ fun MuseScreen(
                 .hazeSource(headerHazeState)
         ) {
             if (activeTab == MuseTab.BUILDER) {
+                val displayProducts = remember(products, uiState.searchQuery, uiState.selectedProductIds) {
+                    val q = uiState.searchQuery.trim().lowercase(Locale.ROOT)
+                    val filtered = if (q.isEmpty()) products else products.filter { prod ->
+                        prod.name.lowercase(Locale.ROOT).contains(q) ||
+                            prod.description.lowercase(Locale.ROOT).contains(q) ||
+                            (prod.groupName?.lowercase(Locale.ROOT)?.contains(q) == true) ||
+                            prod.tags.any { it.lowercase(Locale.ROOT).contains(q) }
+                    }
+                    // Selected products appear first
+                    filtered.sortedByDescending { it.id in uiState.selectedProductIds }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
@@ -178,6 +197,27 @@ fun MuseScreen(
                         )
                     }
 
+                    item(key = "muse_search_field") {
+                        OutlinedTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = viewModel::updateMuseSearchQuery,
+                            placeholder = { Text("Buscar en la lista Muse…") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = if (uiState.searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { viewModel.updateMuseSearchQuery("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                                    }
+                                }
+                            } else null,
+                            singleLine = true,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("muse_search_input")
+                        )
+                    }
+
                     if (products.isEmpty()) {
                         item(key = "muse_empty_products") {
                             Column(
@@ -209,8 +249,17 @@ fun MuseScreen(
                                 )
                             }
                         }
+                    } else if (displayProducts.isEmpty()) {
+                        item(key = "muse_no_search_results") {
+                            Text(
+                                text = "Ningún producto coincide con \"${uiState.searchQuery}\".",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp)
+                            )
+                        }
                     } else {
-                        items(products, key = { it.id }) { prod ->
+                        items(displayProducts, key = { it.id }) { prod ->
                             val isChecked = prod.id in uiState.selectedProductIds
                             MuseProductSelectionCard(
                                 product = prod,
@@ -228,51 +277,110 @@ fun MuseScreen(
                 }
             } else {
                 val fmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
-                if (history.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = measuredHeaderPad + 32.dp, start = 32.dp, end = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(organicShape)
-                                .background(MaterialTheme.colorScheme.secondaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Text("Sin exportaciones previas", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "Cada ZIP de Muse que generes se guardará aquí.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                val filteredHistory = remember(history, uiState.historyFilter) {
+                    when (uiState.historyFilter) {
+                        MuseHistoryFilter.ALL -> history.filterNot { it.isArchived }
+                        MuseHistoryFilter.PENDING -> history.filter { !it.isArchived && !it.isDelivered }
+                        MuseHistoryFilter.DELIVERED -> history.filter { !it.isArchived && it.isDelivered }
+                        MuseHistoryFilter.ARCHIVED -> history.filter { it.isArchived }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = measuredHeaderPad + 8.dp,
-                            bottom = 120.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(history, key = { it.id }) { record ->
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = measuredHeaderPad + 8.dp,
+                        bottom = 120.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "muse_history_filters") {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(MuseHistoryFilter.entries, key = { it.name }) { filter ->
+                                FilterChip(
+                                    selected = uiState.historyFilter == filter,
+                                    onClick = { viewModel.updateMuseHistoryFilter(filter) },
+                                    label = { Text(filter.label) },
+                                    modifier = Modifier.testTag("muse_history_filter_${filter.name.lowercase(Locale.ROOT)}")
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "muse_history_notice") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "El historial guarda metadatos y la selección (no copias permanentes del ZIP). Al compartir se vuelve a generar si ya no está en caché.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (filteredHistory.isEmpty()) {
+                        item(key = "muse_history_empty") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp, horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(organicShape)
+                                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                                Text("Sin registros en esta vista", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    "Genera un ZIP Muse y confirma su entrega manualmente cuando lo envíes.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredHistory, key = { it.id }) { record ->
                             MuseHistoryCard(
                                 record = record,
                                 dateText = fmt.format(Date(record.createdAt)),
+                                deliveredDateText = record.deliveredAt?.let { fmt.format(Date(it)) },
                                 organicShape = organicShape,
+                                onToggleDelivered = {
+                                    viewModel.markMuseDelivered(record.id, !record.isDelivered)
+                                },
+                                onToggleArchived = {
+                                    viewModel.setMuseArchived(record.id, !record.isArchived)
+                                },
                                 onShare = { viewModel.reshareFromHistory(record, products) },
                                 onDuplicate = {
                                     viewModel.duplicateFromHistory(record, products)
@@ -313,9 +421,9 @@ fun MuseScreen(
                     )
                     Text(
                         text = if (activeTab == MuseTab.BUILDER) {
-                            "${uiState.selectedProductIds.size} selec. · offline"
+                            "${uiState.selectedProductIds.size} / ${CatalogLimits.MAX_MUSE_PRODUCTS} máx."
                         } else {
-                            "${history.size} paquete(s)"
+                            "${history.count { !it.isArchived }} activos · ${history.count { it.isArchived }} arch."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -500,7 +608,7 @@ private fun MuseSummaryCard(
             ) {
                 AnimatedCounterPill(
                     count = selectedCount,
-                    label = "de $totalProducts prod.",
+                    label = "de $totalProducts (máx ${CatalogLimits.MAX_MUSE_PRODUCTS})",
                     emphasized = hasSelection,
                     reduceMotion = reduceMotion
                 )
@@ -781,11 +889,15 @@ private fun MuseProductSelectionCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MuseHistoryCard(
     record: MuseExportRecord,
     dateText: String,
+    deliveredDateText: String?,
     organicShape: androidx.compose.ui.graphics.Shape,
+    onToggleDelivered: () -> Unit,
+    onToggleArchived: () -> Unit,
     onShare: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
@@ -806,13 +918,17 @@ private fun MuseHistoryCard(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(organicShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                    .background(
+                        if (record.isDelivered) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.secondaryContainer
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = record.itemCount.toString(),
                     style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                    color = if (record.isDelivered) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -823,12 +939,61 @@ private fun MuseHistoryCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    dateText,
+                    text = if (deliveredDateText != null) "Creado: $dateText · Entregado: $deliveredDateText"
+                    else "Creado: $dateText",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
+
+        // Icon + text status badge (never relies on color alone)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (record.isDelivered) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (record.isDelivered) Icons.Rounded.CheckCircle else Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = if (record.isDelivered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (record.isDelivered) "Entregado" else "Pendiente",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (record.isDelivered) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (record.isArchived) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Text("Archivado", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
         Text(
             record.summaryText,
             style = MaterialTheme.typography.bodySmall,
@@ -836,11 +1001,28 @@ private fun MuseHistoryCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilledTonalButton(
+                onClick = onToggleDelivered,
+                shape = CircleShape,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("muse_delivery_toggle_${record.id}")
+            ) {
+                Icon(
+                    if (record.isDelivered) Icons.Rounded.Schedule else Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(if (record.isDelivered) "Desmarcar" else "Marcar entregado")
+            }
+            OutlinedButton(
                 onClick = onShare,
                 shape = CircleShape,
                 modifier = Modifier.height(48.dp)
@@ -858,7 +1040,16 @@ private fun MuseHistoryCard(
                 Spacer(Modifier.width(4.dp))
                 Text("Duplicar")
             }
-            Spacer(Modifier.weight(1f))
+            IconButton(
+                onClick = onToggleArchived,
+                modifier = Modifier.testTag("muse_archive_toggle_${record.id}")
+            ) {
+                Icon(
+                    if (record.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                    contentDescription = if (record.isArchived) "Restaurar registro" else "Archivar registro",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             IconButton(onClick = onDelete) {
                 Icon(
                     Icons.Rounded.Delete,

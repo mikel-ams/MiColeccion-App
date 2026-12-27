@@ -13,6 +13,8 @@ import com.example.domain.model.ZipImportReport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -59,6 +61,9 @@ class FolderWorkspaceService(
         mode: ZipImportMode,
         onProgress: (Float, String) -> Unit
     ): ZipImportReport = withContext(ioDispatcher) {
+        val newlyCreatedFiles = mutableListOf<String>()
+        val preExistingNames = mediaStorage.mediaDir.list()?.mapTo(mutableSetOf()) { it.lowercase(Locale.ROOT) }.orEmpty()
+        var dbCommitted = false
         try {
             onProgress(0.05f, "Explorando carpeta seleccionada…")
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -77,6 +82,9 @@ class FolderWorkspaceService(
             var gruposJson: String? = null
             var proveedoresJson: String? = null
             var coloresJson: String? = null
+            var etiquetasJson: String? = null
+            var ordenProductosJson: String? = null
+            var ajustesJson: String? = null
             val markdownFiles = linkedMapOf<String, String>()
             val savedImageByBase = mutableMapOf<String, String>()
             val warnings = mutableListOf<String>()
@@ -85,13 +93,17 @@ class FolderWorkspaceService(
             if (configDir != null) {
                 onProgress(0.12f, "Leyendo configuración (grupos, proveedores, colores)…")
                 listChildren(treeUri, configDir.documentId).forEach { entry ->
+                    currentCoroutineContext().ensureActive()
                     if (entry.isDirectory) return@forEach
                     val lower = entry.displayName.lowercase(Locale.ROOT)
                     when (lower) {
-                        "manifest.json" -> manifestJson = readTextDocument(treeUri, entry.documentId)
-                        "grupos.json" -> gruposJson = readTextDocument(treeUri, entry.documentId)
-                        "proveedores.json" -> proveedoresJson = readTextDocument(treeUri, entry.documentId)
-                        "colores.json" -> coloresJson = readTextDocument(treeUri, entry.documentId)
+                        "manifest.json" -> manifestJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+                        "grupos.json" -> gruposJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+                        "proveedores.json" -> proveedoresJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+                        "colores.json" -> coloresJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+                        "etiquetas.json" -> etiquetasJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+                        "orden-productos.json" -> ordenProductosJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+                        "ajustes.json" -> ajustesJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
                     }
                 }
             }
@@ -101,13 +113,22 @@ class FolderWorkspaceService(
                 val imgEntries = listChildren(treeUri, imagenesDir.documentId)
                     .filter { !it.isDirectory && ZipCatalogService.isSupportedImage(it.displayName.lowercase(Locale.ROOT)) }
                 imgEntries.forEachIndexed { idx, entry ->
+                    currentCoroutineContext().ensureActive()
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.documentId)
-                    val savedName = runCatching {
+                    val savedName = try {
                         context.contentResolver.openInputStream(docUri)?.use { input ->
                             mediaStorage.saveStreamToCatalogMedia(input, entry.displayName)
                         }
-                    }.getOrNull()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        warnings.add("Error leyendo imagen ${entry.displayName}: ${e.message ?: "error"}")
+                        null
+                    }
                     if (savedName != null) {
+                        if (savedName.lowercase(Locale.ROOT) !in preExistingNames) {
+                            newlyCreatedFiles.add(savedName)
+                        }
                         savedImageByBase[entry.displayName.lowercase(Locale.ROOT)] = savedName
                         savedImageByBase[savedName.lowercase(Locale.ROOT)] = savedName
                         importedImages++
@@ -130,11 +151,10 @@ class FolderWorkspaceService(
             }
 
             mdEntries.forEachIndexed { idx, entry ->
-                val text = readTextDocument(treeUri, entry.documentId)
+                currentCoroutineContext().ensureActive()
+                val text = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
                 if (text != null) {
                     markdownFiles["datos/productos/${entry.displayName}"] = text
-                } else {
-                    warnings.add("No se pudo leer ${entry.displayName}")
                 }
                 if (mdEntries.isNotEmpty() && (idx % 15 == 0 || idx == mdEntries.lastIndex)) {
                     val p = 0.58f + 0.22f * ((idx + 1f) / mdEntries.size)
@@ -142,6 +162,7 @@ class FolderWorkspaceService(
                 }
             }
 
+            currentCoroutineContext().ensureActive()
             onProgress(0.82f, "Interpretando ${markdownFiles.size} productos…")
             val bundle = MarkdownManifestParser.parseBundle(
                 manifestJson = manifestJson,
@@ -149,7 +170,10 @@ class FolderWorkspaceService(
                 knownImagePaths = savedImageByBase.values.toSet(),
                 gruposJson = gruposJson,
                 proveedoresJson = proveedoresJson,
-                coloresJson = coloresJson
+                coloresJson = coloresJson,
+                etiquetasJson = etiquetasJson,
+                ordenProductosJson = ordenProductosJson,
+                ajustesJson = ajustesJson
             )
             warnings.addAll(bundle.warnings)
 
@@ -171,6 +195,7 @@ class FolderWorkspaceService(
                 prod.copy(images = mappedImages)
             }
 
+            currentCoroutineContext().ensureActive()
             onProgress(0.92f, "Actualizando base de datos local…")
             val (added, updated) = repository.importBundleTransactionally(
                 products = remappedProducts,
@@ -178,6 +203,7 @@ class FolderWorkspaceService(
                 providers = bundle.providers,
                 mode = mode
             )
+            dbCommitted = true
 
             onProgress(1f, "Carpeta sincronizada correctamente.")
             ZipImportReport(
@@ -190,7 +216,17 @@ class FolderWorkspaceService(
                 mode = mode
             )
         } catch (e: CancellationException) {
+            if (!dbCommitted) cleanupFiles(newlyCreatedFiles)
             throw e
+        } catch (e: Exception) {
+            if (!dbCommitted) cleanupFiles(newlyCreatedFiles)
+            throw e
+        }
+    }
+
+    private fun cleanupFiles(fileNames: List<String>) {
+        fileNames.distinct().forEach { name ->
+            runCatching { mediaStorage.resolveSafeMediaFile(name)?.delete() }
         }
     }
 
@@ -225,9 +261,14 @@ class FolderWorkspaceService(
             writeOrReplaceFile(treeUri, configDocId, "manifest.json", "application/json", MarkdownManifestParser.toManifestJson(products, groups, providers).toByteArray(Charsets.UTF_8))
             writeOrReplaceFile(treeUri, configDocId, "grupos.json", "application/json", MarkdownManifestParser.toGroupsJson(groups).toByteArray(Charsets.UTF_8))
             writeOrReplaceFile(treeUri, configDocId, "proveedores.json", "application/json", MarkdownManifestParser.toProvidersJson(providers).toByteArray(Charsets.UTF_8))
+            writeOrReplaceFile(treeUri, configDocId, "colores.json", "application/json", MarkdownManifestParser.toColorsJson(products).toByteArray(Charsets.UTF_8))
+            writeOrReplaceFile(treeUri, configDocId, "etiquetas.json", "application/json", MarkdownManifestParser.toTagsJson(products).toByteArray(Charsets.UTF_8))
+            writeOrReplaceFile(treeUri, configDocId, "orden-productos.json", "application/json", MarkdownManifestParser.toProductOrderJson(products).toByteArray(Charsets.UTF_8))
+            writeOrReplaceFile(treeUri, configDocId, "ajustes.json", "application/json", MarkdownManifestParser.toSettingsJson().toByteArray(Charsets.UTF_8))
 
             val existingProducts = listChildren(treeUri, productosDocId).associateBy { it.displayName }
             products.forEachIndexed { idx, prod ->
+                currentCoroutineContext().ensureActive()
                 val name = "${MarkdownManifestParser.slugify(prod.name)}-${prod.id.take(8)}.md"
                 writeOrReplaceFile(
                     treeUri = treeUri,
@@ -288,11 +329,27 @@ class FolderWorkspaceService(
         return result
     }
 
-    private fun readTextDocument(treeUri: Uri, docId: String): String? {
+    private fun readTextDocument(
+        treeUri: Uri,
+        docId: String,
+        displayName: String,
+        warnings: MutableList<String>
+    ): String? {
         val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-        return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull()
+        return try {
+            val stream = context.contentResolver.openInputStream(uri)
+            if (stream == null) {
+                warnings.add("No se pudo abrir $displayName")
+                null
+            } else {
+                stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            warnings.add("Error al leer $displayName: ${e.message ?: "error de lectura"}")
+            null
+        }
     }
 
     private fun ensureChildDir(treeUri: Uri, parentDocId: String, name: String): String {

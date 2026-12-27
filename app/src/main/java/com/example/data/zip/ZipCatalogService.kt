@@ -12,6 +12,8 @@ import com.example.domain.model.ZipInspectionSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -45,6 +47,9 @@ class ZipCatalogService(
         var gruposJson: String? = null
         var proveedoresJson: String? = null
         var coloresJson: String? = null
+        var etiquetasJson: String? = null
+        var ordenProductosJson: String? = null
+        var ajustesJson: String? = null
         val markdownFiles = linkedMapOf<String, String>()
         val imageEntries = mutableSetOf<String>()
         val warnings = mutableListOf<String>()
@@ -93,6 +98,24 @@ class ZipCatalogService(
                                 coloresJson = it.toString(Charsets.UTF_8)
                             }
                         }
+                        lower.endsWith("config/etiquetas.json") || lower == "etiquetas.json" -> {
+                            readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
+                                totalBytesRead += it.size
+                                etiquetasJson = it.toString(Charsets.UTF_8)
+                            }
+                        }
+                        lower.endsWith("config/orden-productos.json") || lower == "orden-productos.json" -> {
+                            readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
+                                totalBytesRead += it.size
+                                ordenProductosJson = it.toString(Charsets.UTF_8)
+                            }
+                        }
+                        lower.endsWith("config/ajustes.json") || lower == "ajustes.json" -> {
+                            readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
+                                totalBytesRead += it.size
+                                ajustesJson = it.toString(Charsets.UTF_8)
+                            }
+                        }
                         lower.endsWith(".md") -> {
                             readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
                                 totalBytesRead += it.size
@@ -115,7 +138,10 @@ class ZipCatalogService(
             knownImagePaths = imageEntries,
             gruposJson = gruposJson,
             proveedoresJson = proveedoresJson,
-            coloresJson = coloresJson
+            coloresJson = coloresJson,
+            etiquetasJson = etiquetasJson,
+            ordenProductosJson = ordenProductosJson,
+            ajustesJson = ajustesJson
         )
         warnings.addAll(parsed.warnings)
 
@@ -141,12 +167,18 @@ class ZipCatalogService(
         var gruposJson: String? = null
         var proveedoresJson: String? = null
         var coloresJson: String? = null
+        var etiquetasJson: String? = null
+        var ordenProductosJson: String? = null
+        var ajustesJson: String? = null
         val markdownFiles = linkedMapOf<String, String>()
         val savedImageByBase = mutableMapOf<String, String>()
+        val newlyCreatedFiles = mutableListOf<String>()
+        val preExistingNames = mediaStorage.mediaDir.list()?.mapTo(mutableSetOf()) { it.lowercase(Locale.ROOT) }.orEmpty()
         val warnings = mutableListOf<String>()
         var importedImages = 0
         var totalEntries = 0
         var totalBytesRead = 0L
+        var dbCommitted = false
 
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("No se pudo abrir el archivo ZIP seleccionado.")
@@ -156,6 +188,7 @@ class ZipCatalogService(
                 ZipInputStream(raw.buffered()).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
+                        currentCoroutineContext().ensureActive()
                         totalEntries++
                         if (totalEntries > MAX_ENTRIES) {
                             warnings.add("Límite de entradas alcanzado ($MAX_ENTRIES).")
@@ -195,6 +228,24 @@ class ZipCatalogService(
                                         coloresJson = it.toString(Charsets.UTF_8)
                                     }
                                 }
+                                lower.endsWith("config/etiquetas.json") || lower == "etiquetas.json" -> {
+                                    readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
+                                        totalBytesRead += it.size
+                                        etiquetasJson = it.toString(Charsets.UTF_8)
+                                    }
+                                }
+                                lower.endsWith("config/orden-productos.json") || lower == "orden-productos.json" -> {
+                                    readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
+                                        totalBytesRead += it.size
+                                        ordenProductosJson = it.toString(Charsets.UTF_8)
+                                    }
+                                }
+                                lower.endsWith("config/ajustes.json") || lower == "ajustes.json" -> {
+                                    readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
+                                        totalBytesRead += it.size
+                                        ajustesJson = it.toString(Charsets.UTF_8)
+                                    }
+                                }
                                 lower.endsWith(".md") -> {
                                     readEntryBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)?.let {
                                         totalBytesRead += it.size
@@ -205,6 +256,9 @@ class ZipCatalogService(
                                     val baseName = safeName.substringAfterLast('/')
                                     val savedName = mediaStorage.saveStreamToCatalogMedia(zis, baseName)
                                     if (savedName != null) {
+                                        if (savedName.lowercase(Locale.ROOT) !in preExistingNames) {
+                                            newlyCreatedFiles.add(savedName)
+                                        }
                                         savedImageByBase[baseName.lowercase(Locale.ROOT)] = savedName
                                         savedImageByBase[savedName.lowercase(Locale.ROOT)] = savedName
                                         importedImages++
@@ -224,6 +278,7 @@ class ZipCatalogService(
                 }
             }
 
+            currentCoroutineContext().ensureActive()
             onProgress(0.76f, "Interpretando ${markdownFiles.size} fichas de producto…")
             val bundle = MarkdownManifestParser.parseBundle(
                 manifestJson = manifestJson,
@@ -231,7 +286,10 @@ class ZipCatalogService(
                 knownImagePaths = savedImageByBase.values.toSet(),
                 gruposJson = gruposJson,
                 proveedoresJson = proveedoresJson,
-                coloresJson = coloresJson
+                coloresJson = coloresJson,
+                etiquetasJson = etiquetasJson,
+                ordenProductosJson = ordenProductosJson,
+                ajustesJson = ajustesJson
             )
             warnings.addAll(bundle.warnings)
 
@@ -253,6 +311,7 @@ class ZipCatalogService(
                 prod.copy(images = mappedImages)
             }
 
+            currentCoroutineContext().ensureActive()
             onProgress(0.90f, "Guardando ${remappedProducts.size} productos en Room…")
             val (added, updated) = repository.importBundleTransactionally(
                 products = remappedProducts,
@@ -260,6 +319,7 @@ class ZipCatalogService(
                 providers = bundle.providers,
                 mode = mode
             )
+            dbCommitted = true
 
             onProgress(1f, "Importación completada.")
             ZipImportReport(
@@ -272,7 +332,17 @@ class ZipCatalogService(
                 mode = mode
             )
         } catch (e: CancellationException) {
+            if (!dbCommitted) cleanupFiles(newlyCreatedFiles)
             throw e
+        } catch (e: Exception) {
+            if (!dbCommitted) cleanupFiles(newlyCreatedFiles)
+            throw e
+        }
+    }
+
+    private fun cleanupFiles(fileNames: List<String>) {
+        fileNames.distinct().forEach { name ->
+            runCatching { mediaStorage.resolveSafeMediaFile(name)?.delete() }
         }
     }
 
@@ -292,8 +362,13 @@ class ZipCatalogService(
                     writeZipText(zos, "datos/config/manifest.json", MarkdownManifestParser.toManifestJson(products, groups, providers))
                     writeZipText(zos, "datos/config/grupos.json", MarkdownManifestParser.toGroupsJson(groups))
                     writeZipText(zos, "datos/config/proveedores.json", MarkdownManifestParser.toProvidersJson(providers))
+                    writeZipText(zos, "datos/config/colores.json", MarkdownManifestParser.toColorsJson(products))
+                    writeZipText(zos, "datos/config/etiquetas.json", MarkdownManifestParser.toTagsJson(products))
+                    writeZipText(zos, "datos/config/orden-productos.json", MarkdownManifestParser.toProductOrderJson(products))
+                    writeZipText(zos, "datos/config/ajustes.json", MarkdownManifestParser.toSettingsJson())
 
                     products.forEachIndexed { idx, prod ->
+                        currentCoroutineContext().ensureActive()
                         val mdName = "datos/productos/${MarkdownManifestParser.slugify(prod.name)}-${prod.id.take(8)}.md"
                         writeZipText(zos, mdName, MarkdownManifestParser.toMarkdown(prod))
                         if (products.isNotEmpty() && (idx % 10 == 0 || idx == products.lastIndex)) {
@@ -303,6 +378,7 @@ class ZipCatalogService(
 
                     val allImages = products.flatMap { it.images }.map { it.relativePath }.distinct()
                     allImages.forEachIndexed { idx, relPath ->
+                        currentCoroutineContext().ensureActive()
                         val file = mediaStorage.resolveSafeMediaFile(relPath)
                         if (file != null && file.exists()) {
                             zos.putNextEntry(ZipEntry("datos/imagenes/${file.name}"))
@@ -331,9 +407,13 @@ class ZipCatalogService(
         private const val MAX_TOTAL_BYTES = 350L * 1024L * 1024L
 
         fun sanitizeEntryName(raw: String): String? {
-            val normalized = raw.replace('\\', '/').trimStart('/')
-            if (normalized.isBlank() || normalized.contains("..")) return null
+            if (raw.contains('\u0000')) return null
+            val normalized = raw.replace('\\', '/')
+            if (normalized.isBlank() || normalized.startsWith("/")) return null
             if (normalized.startsWith("__MACOSX/", ignoreCase = true)) return null
+            val segments = normalized.split('/')
+            if (segments.any { it == ".." }) return null
+            if (Regex("^[a-zA-Z]:").containsMatchIn(normalized)) return null
             return normalized
         }
 
