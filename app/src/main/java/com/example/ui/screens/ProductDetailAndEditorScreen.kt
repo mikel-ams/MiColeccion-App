@@ -1,0 +1,1183 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.carousel.HorizontalCenteredHeroCarousel
+import androidx.compose.material3.carousel.rememberCarouselState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.local.MediaStorageManager
+import com.example.domain.logic.PriceFormatter
+import com.example.domain.model.AvailabilityStatus
+import com.example.domain.model.CatalogGroup
+import com.example.domain.model.CatalogProvider
+import com.example.domain.model.CommercialModality
+import com.example.domain.model.Product
+import com.example.domain.model.ProductCondition
+import com.example.ui.components.AvailabilityBadge
+import com.example.ui.components.ConditionPill
+import com.example.ui.components.CustomSelectDropdown
+import com.example.ui.components.FloatingTopBlurHeader
+import com.example.ui.components.ProductCoverImage
+import com.example.ui.components.SegmentedSlider
+import com.example.ui.components.optionalSharedCardBounds
+import com.example.ui.components.optionalSharedImageElement
+import com.example.ui.components.optionalSharedTitleBounds
+import com.example.ui.theme.LocalGlassSettings
+import com.example.ui.theme.PriceMonoLarge
+import com.example.ui.theme.PriceMonoMedium
+import com.example.ui.theme.TechMonoStyle
+import com.example.ui.theme.glassTopHighlight
+import com.example.ui.theme.liquidGlass
+import com.example.ui.viewmodel.EditorUiState
+import com.example.ui.viewmodel.EditorViewModel
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+
+@OptIn(
+    ExperimentalLayoutApi::class,
+    ExperimentalSharedTransitionApi::class
+)
+@Composable
+fun ProductDetailScreen(
+    product: Product,
+    providers: List<CatalogProvider>,
+    mediaStorage: MediaStorageManager,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    onExportImage: () -> Unit,
+    onAddToMuse: () -> Unit,
+    onDelete: () -> Unit,
+    sharedSourceKey: String? = null,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null
+) {
+    BackHandler(onBack = onBack)
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val glass = LocalGlassSettings.current
+    val density = LocalDensity.current
+    val detailHazeState = rememberHazeState()
+    val scrollState = rememberScrollState()
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
+    val edgeBg = MaterialTheme.colorScheme.background
+
+    val rootCardMod = if (sharedSourceKey != null) {
+        Modifier
+            .fillMaxSize()
+            .optionalSharedCardBounds(sharedSourceKey, sharedTransitionScope, animatedVisibilityScope)
+    } else {
+        Modifier.fillMaxSize()
+    }
+
+    Box(modifier = rootCardMod) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(detailHazeState)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp)
+                .padding(top = measuredHeaderPad + 4.dp, bottom = navBottomPad + 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Expressive M3 Centered Hero Carousel for multi-image gallery
+            val heroShape = RoundedCornerShape(26.dp)
+            if (product.images.size > 1) {
+                val galleryState = rememberCarouselState { product.images.size }
+                HorizontalCenteredHeroCarousel(
+                    state = galleryState,
+                    itemSpacing = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(268.dp)
+                ) { index ->
+                    val img = product.images[index]
+                    val imgMod = if (index == 0 && sharedSourceKey != null) {
+                        Modifier
+                            .fillMaxSize()
+                            .maskClip(heroShape)
+                            .optionalSharedImageElement(sharedSourceKey, sharedTransitionScope, animatedVisibilityScope, heroShape)
+                            .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .maskClip(heroShape)
+                            .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
+                    }
+                    ProductCoverImage(
+                        relativePath = img.relativePath,
+                        contentDescription = product.name,
+                        mediaStorage = mediaStorage,
+                        modifier = imgMod
+                    )
+                }
+            } else {
+                val imgMod = if (sharedSourceKey != null) {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.18f)
+                        .clip(heroShape)
+                        .optionalSharedImageElement(sharedSourceKey, sharedTransitionScope, animatedVisibilityScope, heroShape)
+                        .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.18f)
+                        .clip(heroShape)
+                        .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
+                }
+                ProductCoverImage(
+                    relativePath = product.coverImagePath,
+                    contentDescription = product.name,
+                    mediaStorage = mediaStorage,
+                    modifier = imgMod
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ConditionPill(product.condition)
+                AvailabilityBadge(product.availability)
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape) {
+                    Text(
+                        text = product.modality.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = if (sharedSourceKey != null) {
+                    Modifier.optionalSharedTitleBounds(sharedSourceKey, sharedTransitionScope, animatedVisibilityScope)
+                } else {
+                    Modifier
+                }
+            )
+
+            Text(
+                text = PriceFormatter.format(
+                    product.displayPrice,
+                    product.currency,
+                    prefixFrom = product.hasMultiplePrices
+                ),
+                style = PriceMonoLarge.copy(fontSize = PriceMonoLarge.fontSize * 1.15f),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            if (product.description.isNotBlank()) {
+                Text(
+                    text = product.description,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onExportImage,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("detail_export_button")
+                ) {
+                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Exportar ficha")
+                }
+                OutlinedButton(
+                    onClick = onAddToMuse,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("detail_muse_button")
+                ) {
+                    Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Lista Muse")
+                }
+            }
+
+            if (product.tags.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Características", style = MaterialTheme.typography.titleMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        product.tags.forEach { tag ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (product.modality != CommercialModality.SINGLE_PRICE && product.options.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (product.modality == CommercialModality.PLANS) "Planes / Perfiles" else "Variantes",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    product.options.forEach { opt ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(shape = RoundedCornerShape(18.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(opt.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    PriceFormatter.format(opt.price, product.currency),
+                                    style = PriceMonoMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            opt.stock?.let {
+                                Text("Stock: $it", style = TechMonoStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (opt.features.isNotEmpty()) {
+                                Text(
+                                    opt.features.joinToString(" • "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Show provider names (and prices only for SINGLE_PRICE modality)
+            val assignedProviders = providers.filter { it.id in product.providerIds }
+            if (assignedProviders.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Proveedores", style = MaterialTheme.typography.titleMedium)
+                    assignedProviders.forEach { prov ->
+                        val pPrice = if (product.modality == CommercialModality.SINGLE_PRICE) {
+                            product.providerPrices.firstOrNull { it.providerId == prov.id }?.price
+                        } else null
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(shape = RoundedCornerShape(16.dp))
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(prov.name, style = MaterialTheme.typography.bodyMedium)
+                            if (pPrice != null) {
+                                Text(
+                                    PriceFormatter.format(pPrice, product.currency),
+                                    style = PriceMonoMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            product.detectedColorName?.let { colorName ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(shape = RoundedCornerShape(16.dp))
+                        .padding(12.dp)
+                ) {
+                    val dotColor = remember(product.detectedColorHex) {
+                        runCatching { Color(android.graphics.Color.parseColor(product.detectedColorHex)) }
+                            .getOrDefault(Color.Gray)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text("Color detectado: $colorName", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
+        FloatingTopBlurHeader(
+            hazeState = detailHazeState,
+            blurRadius = 20.dp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { headerHeightPx = it.height }
+        ) {
+            TopAppBar(
+                title = {
+                    Text(
+                        product.groupName ?: "Detalle",
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("detail_back_button")) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Volver",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onEdit, modifier = Modifier.testTag("detail_edit_button")) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = "Editar producto",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(onClick = { confirmDelete = true }, modifier = Modifier.testTag("detail_delete_button")) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Eliminar producto", tint = MaterialTheme.colorScheme.error)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            )
+        }
+
+        CompactProgressiveBottomBlur(
+            hazeState = detailHazeState,
+            scrollState = scrollState,
+            navBottomPad = navBottomPad,
+            edgeBg = edgeBg
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Eliminar producto") },
+            text = { Text("¿Deseas eliminar \"${product.name}\" de tu catálogo local?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text("Eliminar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") }
+            }
+        )
+    }
+}
+
+@OptIn(
+    ExperimentalLayoutApi::class,
+    ExperimentalSharedTransitionApi::class
+)
+@Composable
+fun ProductEditorScreen(
+    uiState: EditorUiState,
+    viewModel: EditorViewModel,
+    groups: List<CatalogGroup>,
+    providers: List<CatalogProvider>,
+    mediaStorage: MediaStorageManager,
+    onBack: () -> Unit,
+    useFabSharedBounds: Boolean = false,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null
+) {
+    BackHandler(onBack = onBack)
+    val haptics = LocalHapticFeedback.current
+    val reduceMotion = LocalGlassSettings.current.reduceMotion
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(6)
+    ) { uris ->
+        uris.forEach { viewModel.addImageFromUri(it) }
+    }
+
+    var newTagInput by remember { mutableStateOf("") }
+    var editingTagIndex by remember { mutableIntStateOf(-1) }
+    var editingTagValue by remember { mutableStateOf("") }
+
+    var optName by remember { mutableStateOf("") }
+    var optPrice by remember { mutableStateOf("") }
+    var optStock by remember { mutableStateOf("") }
+    var optFeatures by remember { mutableStateOf("") }
+
+    val glass = LocalGlassSettings.current
+    val density = LocalDensity.current
+    val editorHazeState = rememberHazeState()
+    val editorScrollState = rememberScrollState()
+    var editorHeaderHeightPx by remember { mutableIntStateOf(0) }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val measuredHeaderPad = if (editorHeaderHeightPx > 0) with(density) { editorHeaderHeightPx.toDp() } else statusTop + 68.dp
+    val edgeBg = MaterialTheme.colorScheme.background
+
+    val editorRootMod = if (useFabSharedBounds && !reduceMotion && sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier
+                .fillMaxSize()
+                .sharedBounds(
+                    sharedContentState = rememberSharedContentState(key = "fab_new_product"),
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                )
+        }
+    } else {
+        Modifier.fillMaxSize()
+    }
+
+    Box(modifier = editorRootMod.imePadding()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(editorHazeState)
+                .verticalScroll(editorScrollState)
+                .padding(horizontal = 16.dp)
+                .padding(top = measuredHeaderPad + 4.dp, bottom = navBottomPad + 48.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Auto draft recovery banner
+            AnimatedVisibility(visible = uiState.recoveredDraftAvailable) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Borrador recuperado automáticamente",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = viewModel::discardRecoveredDraft) { Text("Descartar") }
+                        Button(onClick = viewModel::applyRecoveredDraft) { Text("Restaurar") }
+                    }
+                }
+            }
+
+            uiState.errorMessage?.let { err ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(err, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            uiState.infoMessage?.let { info ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(info, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        IconButton(onClick = viewModel::clearFeedback) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Ocultar aviso", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            // Images strip + Photo Picker (zero broad storage permissions)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Imágenes (WebP)", style = MaterialTheme.typography.titleMedium)
+                    TextButton(
+                        onClick = viewModel::detectColorNow,
+                        enabled = !uiState.isAiBusy && uiState.imagePaths.isNotEmpty()
+                    ) {
+                        Icon(Icons.Rounded.ColorLens, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(uiState.detectedColorName ?: "Detectar color")
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        Surface(
+                            onClick = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .size(92.dp)
+                                .testTag("editor_add_photo_button")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Añadir foto", tint = MaterialTheme.colorScheme.primary)
+                                Text("Añadir", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    items(uiState.imagePaths) { path ->
+                        Box(modifier = Modifier.size(92.dp)) {
+                            ProductCoverImage(
+                                relativePath = path,
+                                contentDescription = "Foto del producto",
+                                mediaStorage = mediaStorage,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(18.dp))
+                            )
+                            IconButton(
+                                onClick = { viewModel.removeImage(path) },
+                                modifier = Modifier.align(Alignment.TopEnd)
+                            ) {
+                                Surface(color = Color.Black.copy(alpha = 0.65f), shape = CircleShape) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Quitar imagen",
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(3.dp).size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Basic info
+            OutlinedTextField(
+                value = uiState.name,
+                onValueChange = viewModel::updateName,
+                label = { Text("Nombre del producto *") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_name_input")
+            )
+
+            // Suppliers at top section (mandatory business rule)
+            if (providers.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Proveedores (selección general)", style = MaterialTheme.typography.titleMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        providers.forEach { prov ->
+                            val selected = prov.id in uiState.selectedProviderIds
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.toggleProvider(prov.id) },
+                                label = { Text(prov.name) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Group dropdown + Gemini group assistant
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CustomSelectDropdown(
+                    label = "Grupo",
+                    options = groups,
+                    selected = groups.firstOrNull { it.id == uiState.groupId },
+                    optionLabel = { it.name },
+                    onSelect = { viewModel.updateGroup(it.id) },
+                    placeholder = "Sin grupo seleccionado",
+                    modifier = Modifier.weight(1f),
+                    testTag = "editor_group_select"
+                )
+                IconButton(
+                    onClick = viewModel::suggestGroupWithAi,
+                    enabled = !uiState.isAiBusy,
+                    modifier = Modifier
+                        .liquidGlass(shape = RoundedCornerShape(16.dp))
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "Sugerir grupo con IA", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+
+            // General Description + Gemini description generator
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Descripción general", style = MaterialTheme.typography.titleMedium)
+                    TextButton(
+                        onClick = viewModel::generateDescriptionWithAi,
+                        enabled = !uiState.isAiBusy
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (uiState.isAiBusy) "Generando…" else "Mejorar con IA")
+                    }
+                }
+                OutlinedTextField(
+                    value = uiState.description,
+                    onValueChange = viewModel::updateDescription,
+                    placeholder = { Text("Describe el producto, estado y detalles clave…") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("editor_description_input")
+                )
+            }
+
+            // Condition & Availability selectors
+            Text("Condición", style = MaterialTheme.typography.titleMedium)
+            SegmentedSlider(
+                options = ProductCondition.entries,
+                selected = uiState.condition,
+                labelProvider = { it.label },
+                onSelect = viewModel::updateCondition,
+                testTagPrefix = "condition_seg"
+            )
+
+            Text("Disponibilidad", style = MaterialTheme.typography.titleMedium)
+            SegmentedSlider(
+                options = AvailabilityStatus.entries,
+                selected = uiState.availability,
+                labelProvider = { it.label },
+                onSelect = viewModel::updateAvailability,
+                testTagPrefix = "avail_seg"
+            )
+
+            // Commercial modality (mandatory business rules!)
+            Text("Modalidad comercial", style = MaterialTheme.typography.titleMedium)
+            SegmentedSlider(
+                options = CommercialModality.entries,
+                selected = uiState.modality,
+                labelProvider = {
+                    when (it) {
+                        CommercialModality.SINGLE_PRICE -> "Único"
+                        CommercialModality.VARIANTS -> "Variantes"
+                        CommercialModality.PLANS -> "Planes"
+                    }
+                },
+                onSelect = viewModel::updateModality,
+                testTagPrefix = "modality_seg"
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = uiState.primaryPriceText,
+                    onValueChange = viewModel::updatePrimaryPrice,
+                    label = {
+                        Text(
+                            if (uiState.modality == CommercialModality.SINGLE_PRICE) "Precio principal *"
+                            else "Precio base (opcional)"
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .weight(1.7f)
+                        .testTag("editor_price_input")
+                )
+                OutlinedTextField(
+                    value = uiState.currency,
+                    onValueChange = viewModel::updateCurrency,
+                    label = { Text("Moneda") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Provider prices visible ONLY in SINGLE_PRICE modality (preserved in state/DB when hidden)
+            AnimatedVisibility(visible = uiState.showProviderPrices && uiState.selectedProviderIds.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(shape = RoundedCornerShape(20.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Precios por proveedor (opcional)", style = MaterialTheme.typography.titleSmall)
+                    uiState.selectedProviderIds.forEach { pId ->
+                        val pName = providers.firstOrNull { it.id == pId }?.name ?: pId
+                        OutlinedTextField(
+                            value = uiState.providerPriceTexts[pId].orEmpty(),
+                            onValueChange = { viewModel.updateProviderPrice(pId, it) },
+                            label = { Text(pName) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            // Variants / Plans editor (profit is intentionally NOT shown in UI)
+            AnimatedVisibility(visible = uiState.modality != CommercialModality.SINGLE_PRICE) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(shape = RoundedCornerShape(20.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (uiState.modality == CommercialModality.PLANS) "Planes / Perfiles" else "Variantes",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Los precios por proveedor se ocultan en esta modalidad, pero se conservan guardados por si vuelves a Precio único.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    uiState.options.forEach { opt ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(opt.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        PriceFormatter.format(opt.price, uiState.currency) +
+                                            (opt.stock?.let { " · Stock $it" }.orEmpty()),
+                                        style = TechMonoStyle,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (opt.features.isNotEmpty()) {
+                                        Text(opt.features.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                IconButton(onClick = { viewModel.removeOption(opt.id) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Eliminar opción", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = optName,
+                        onValueChange = { optName = it },
+                        label = { Text(if (uiState.modality == CommercialModality.PLANS) "Nombre del plan" else "Nombre de variante") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = optPrice,
+                            onValueChange = { optPrice = it },
+                            label = { Text("Precio") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = optStock,
+                            onValueChange = { optStock = it },
+                            label = { Text("Stock") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = optFeatures,
+                        onValueChange = { optFeatures = it },
+                        label = { Text("Características (separadas por coma)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.addOption(optName, optPrice, optStock, optFeatures)
+                            if (optName.isNotBlank() && PriceFormatter.parsePositiveDouble(optPrice) != null) {
+                                optName = ""; optPrice = ""; optStock = ""; optFeatures = ""
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (uiState.modality == CommercialModality.PLANS) "Añadir plan" else "Añadir variante")
+                    }
+                }
+            }
+
+            // Inline editable feature capsule tags (feature-tags.js equivalent)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Etiquetas editables", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newTagInput,
+                        onValueChange = { newTagInput = it },
+                        placeholder = { Text("Ej: Garantía 6 meses") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (newTagInput.isNotBlank()) {
+                                viewModel.addTag(newTagInput)
+                                newTagInput = ""
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (newTagInput.isNotBlank()) {
+                                viewModel.addTag(newTagInput)
+                                newTagInput = ""
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        modifier = Modifier.height(52.dp)
+                    ) { Icon(Icons.Rounded.Add, contentDescription = "Añadir etiqueta") }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    uiState.tags.forEachIndexed { index, tag ->
+                        if (editingTagIndex == index) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp)
+                                ) {
+                                    BasicTextField(
+                                        value = editingTagValue,
+                                        onValueChange = { editingTagValue = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.labelLarge.copy(
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = {
+                                            viewModel.updateTag(index, editingTagValue)
+                                            editingTagIndex = -1
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }),
+                                        modifier = Modifier.width(120.dp)
+                                    )
+                                    IconButton(onClick = {
+                                        viewModel.updateTag(index, editingTagValue)
+                                        editingTagIndex = -1
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Confirmar etiqueta", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { editingTagIndex = -1 }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Cancelar edición", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.clickable {
+                                    editingTagIndex = index
+                                    editingTagValue = tag
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    IconButton(onClick = { viewModel.removeTag(index) }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Quitar etiqueta", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        FloatingTopBlurHeader(
+            hazeState = editorHazeState,
+            blurRadius = 20.dp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { editorHeaderHeightPx = it.height }
+        ) {
+            TopAppBar(
+                title = {
+                    Text(
+                        if (uiState.isEditingExisting) "Editar producto" else "Nuevo producto",
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("editor_back_button")) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Volver",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                },
+                actions = {
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.saveProduct(providers)
+                        },
+                        enabled = !uiState.isSaving,
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .height(48.dp)
+                            .testTag("editor_save_button")
+                    ) {
+                        if (uiState.isSaving) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Guardar")
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            )
+        }
+
+        CompactProgressiveBottomBlur(
+            hazeState = editorHazeState,
+            scrollState = editorScrollState,
+            navBottomPad = navBottomPad,
+            edgeBg = edgeBg
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.CompactProgressiveBottomBlur(
+    hazeState: dev.chrisbanes.haze.HazeState,
+    scrollState: androidx.compose.foundation.ScrollState,
+    navBottomPad: androidx.compose.ui.unit.Dp,
+    edgeBg: Color
+) {
+    val glass = LocalGlassSettings.current
+    val density = LocalDensity.current
+    val fadeThresholdPx = with(density) { 120.dp.toPx() }
+    val bottomBlurFactor by remember {
+        derivedStateOf {
+            if (scrollState.maxValue <= 0) 0f
+            else ((scrollState.maxValue - scrollState.value) / fadeThresholdPx).coerceIn(0f, 1f)
+        }
+    }
+    val animatedBottomBlur by animateFloatAsState(
+        targetValue = bottomBlurFactor,
+        animationSpec = tween(if (glass.reduceMotion) 0 else 180),
+        label = "compact_bottom_blur"
+    )
+    if (glass.useGlassEffect && animatedBottomBlur > 0.01f) {
+        val bottomEdgeStyle = remember(edgeBg) {
+            HazeBlurStyle {
+                blurEnabled(true)
+                blurRadius(20.dp)
+                backgroundColor(edgeBg)
+                progressive(
+                    HazeProgressive.verticalGradient(
+                        startY = 0f,
+                        startIntensity = 0f,
+                        endY = Float.POSITIVE_INFINITY,
+                        endIntensity = 1f
+                    )
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(navBottomPad + 42.dp)
+                .graphicsLayer { alpha = animatedBottomBlur }
+                .hazeBlur(
+                    input = HazeInput.Sources(hazeState),
+                    style = bottomEdgeStyle
+                )
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to edgeBg.copy(alpha = 0.22f),
+                        1f to edgeBg.copy(alpha = 0.62f)
+                    )
+                )
+        )
+    }
+}

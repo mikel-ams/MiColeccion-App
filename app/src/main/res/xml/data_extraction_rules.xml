@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="gemini_secure_vault.xml" />
+        <exclude domain="database" path="mi_coleccion.db-wal" />
+        <exclude domain="database" path="mi_coleccion.db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="gemini_secure_vault.xml" />
+    </device-transfer>
+</data-extraction-rules>

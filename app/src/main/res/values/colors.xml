@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="graphite_background">#FF141210</color>
+    <color name="amber_primary">#FFE6A15C</color>
+    <color name="terracotta_accent">#FFD96B43</color>
+    <color name="cream_text">#FFF4EFEA</color>
+</resources>

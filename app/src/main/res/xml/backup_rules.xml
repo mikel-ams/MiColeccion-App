@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="gemini_secure_vault.xml" />
+    <exclude domain="database" path="mi_coleccion.db-wal" />
+    <exclude domain="database" path="mi_coleccion.db-shm" />
+</full-backup-content>

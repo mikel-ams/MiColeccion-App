@@ -1,0 +1,417 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- ========================================================= -->
+    <!-- FILTROS DE SOMBRA Y DESENFOQUE ÓPTICO (FROSTED GLASS)     -->
+    <!-- ========================================================= -->
+    <filter id="sombra-carpeta-trasera" x="-15%" y="-15%" width="130%" height="135%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#8A4B00" flood-opacity="0.16" />
+    </filter>
+
+    <filter id="sombra-dispositivos" x="-18%" y="-18%" width="136%" height="136%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#522600" flood-opacity="0.22" />
+    </filter>
+
+    <filter id="sombra-tapa-frontal" x="-20%" y="-20%" width="140%" height="150%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#E3731C" flood-opacity="0.26" />
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#A84A00" flood-opacity="0.10" />
+    </filter>
+
+    <!-- Desenfoque real de acrílico esmerilado: difumina escena completa + levanta negros -->
+    <filter id="desenfoque-vidrio-frosted" filterUnits="userSpaceOnUse" x="0" y="120" width="512" height="360" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="13.5" result="blurSuave" />
+      <!-- Efecto lechoso: suaviza contraste y levanta las sombras oscuras de los productos -->
+      <feComponentTransfer in="blurSuave">
+        <feFuncR type="linear" slope="0.88" intercept="0.12" />
+        <feFuncG type="linear" slope="0.87" intercept="0.11" />
+        <feFuncB type="linear" slope="0.86" intercept="0.10" />
+      </feComponentTransfer>
+    </filter>
+
+    <!-- Micro-textura satinada del vidrio esmerilado -->
+    <filter id="textura-esmerilado" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch" result="ruido" />
+      <feColorMatrix type="saturate" values="0" in="ruido" />
+    </filter>
+
+    <!-- ========================================================= -->
+    <!-- GRADIENTES CAPA 1: TAPA TRASERA                           -->
+    <!-- ========================================================= -->
+    <linearGradient id="grad-tapa-trasera" x1="112" y1="148" x2="404" y2="388" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5BD0E" />
+      <stop offset="42%" stop-color="#F49A06" />
+      <stop offset="78%" stop-color="#F27E04" />
+      <stop offset="100%" stop-color="#EC6A02" />
+    </linearGradient>
+
+    <linearGradient id="bisel-tapa-trasera" x1="256" y1="148" x2="256" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFEA8A" stop-opacity="0.92" />
+      <stop offset="22%" stop-color="#FFD04D" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#B54800" stop-opacity="0.15" />
+    </linearGradient>
+
+    <!-- ========================================================= -->
+    <!-- GRADIENTES CAPA 2: PRODUCTOS                              -->
+    <!-- ========================================================= -->
+    <!-- Smartphone -->
+    <linearGradient id="marco-phone" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9CA4AE" />
+      <stop offset="28%" stop-color="#2B3038" />
+      <stop offset="70%" stop-color="#171A1F" />
+      <stop offset="100%" stop-color="#5A626D" />
+    </linearGradient>
+
+    <linearGradient id="bg-phone" x1="5%" y1="0%" x2="95%" y2="100%">
+      <stop offset="0%" stop-color="#48A6B9" />
+      <stop offset="34%" stop-color="#9AC6D4" />
+      <stop offset="60%" stop-color="#F5A087" />
+      <stop offset="82%" stop-color="#D97C8B" />
+      <stop offset="100%" stop-color="#4267B2" />
+    </linearGradient>
+
+    <clipPath id="clip-pantalla-phone">
+      <rect x="-33.5" y="-70.5" width="67" height="141" rx="10.5" />
+    </clipPath>
+
+    <!-- Tablet -->
+    <linearGradient id="marco-tablet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ECEFF3" />
+      <stop offset="38%" stop-color="#9DA5AF" />
+      <stop offset="72%" stop-color="#7F8791" />
+      <stop offset="100%" stop-color="#D3D8DF" />
+    </linearGradient>
+
+    <linearGradient id="bg-tablet" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#0E6DD0" />
+      <stop offset="32%" stop-color="#35A9EA" />
+      <stop offset="62%" stop-color="#ACD53F" />
+      <stop offset="82%" stop-color="#3A9978" />
+      <stop offset="100%" stop-color="#1A548E" />
+    </linearGradient>
+
+    <linearGradient id="reflejo-tablet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="icono-verde-tablet" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#48EC6A" />
+      <stop offset="100%" stop-color="#22C947" />
+    </linearGradient>
+
+    <clipPath id="clip-pantalla-tablet">
+      <rect x="210" y="194" width="102" height="156" rx="8.5" />
+    </clipPath>
+
+    <!-- Smartwatch -->
+    <linearGradient id="correa-reloj" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#252930" />
+      <stop offset="45%" stop-color="#424852" />
+      <stop offset="100%" stop-color="#1E2127" />
+    </linearGradient>
+
+    <linearGradient id="caja-reloj" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#6B737F" />
+      <stop offset="30%" stop-color="#24282F" />
+      <stop offset="75%" stop-color="#16181D" />
+      <stop offset="100%" stop-color="#454B54" />
+    </linearGradient>
+
+    <!-- ========================================================= -->
+    <!-- GEOMETRÍA Y GRADIENTES CAPA 3: TAPA FRONTAL ESMERILADA    -->
+    <!-- ========================================================= -->
+    <path id="forma-tapa-frontal"
+      d="M 104 271
+         L 408 271
+         C 422 271, 430 281, 426.5 294.5
+         L 404.5 381.5
+         C 401.8 392.2, 392 398, 381 398
+         L 131 398
+         C 120 398, 110.2 392.2, 107.5 381.5
+         L 85.5 294.5
+         C 82 281, 90 271, 104 271 Z" />
+
+    <clipPath id="clip-tapa-frontal">
+      <use href="#forma-tapa-frontal" />
+    </clipPath>
+
+    <!-- Velo lechoso vertical: crema translúcido arriba, naranja esmerilado cálido abajo -->
+    <linearGradient id="vidrio-velo-vertical" x1="256" y1="271" x2="256" y2="398" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBF7" stop-opacity="0.46" />
+      <stop offset="18%" stop-color="#F7DFC9" stop-opacity="0.22" />
+      <stop offset="58%" stop-color="#F49A4C" stop-opacity="0.26" />
+      <stop offset="100%" stop-color="#F27C28" stop-opacity="0.44" />
+    </linearGradient>
+
+    <!-- Luz especular horizontal sobre las alas biseladas del vidrio -->
+    <linearGradient id="vidrio-brillo-alas" x1="84" y1="286" x2="428" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.40" />
+      <stop offset="18%" stop-color="#FFFFFF" stop-opacity="0.08" />
+      <stop offset="50%" stop-color="#FFE0C2" stop-opacity="0.02" />
+      <stop offset="84%" stop-color="#FFBB85" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.28" />
+    </linearGradient>
+
+    <!-- Borde luminoso del grosor del cristal esmerilado -->
+    <linearGradient id="borde-vidrio-externo" x1="256" y1="271" x2="256" y2="398" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92" />
+      <stop offset="28%" stop-color="#FFEAD6" stop-opacity="0.58" />
+      <stop offset="78%" stop-color="#FFD4AD" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#FFE2C4" stop-opacity="0.62" />
+    </linearGradient>
+
+    <linearGradient id="borde-vidrio-interno" x1="256" y1="271" x2="256" y2="398" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.60" />
+      <stop offset="15%" stop-color="#FFFFFF" stop-opacity="0.12" />
+      <stop offset="85%" stop-color="#FFFFFF" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.34" />
+    </linearGradient>
+  </defs>
+
+  <!-- ========================================================= -->
+  <!-- CAPA 1: TAPA TRASERA DE LA CARPETA                        -->
+  <!-- ========================================================= -->
+  <g id="capa-1-tapa-trasera" filter="url(#sombra-carpeta-trasera)">
+    <g id="contenido-tapa-trasera">
+      <path
+        d="M 129 148
+           L 193 148
+           C 203 148, 209 154, 214 162
+           L 218 169
+           C 222 174, 227 177, 234 177
+           L 383 177
+           C 395 177, 404 186, 404 198
+           L 404 374
+           C 404 386, 395 395, 383 395
+           L 129 395
+           C 117 395, 108 386, 108 374
+           L 108 169
+           C 108 157, 117 148, 129 148 Z"
+        fill="url(#grad-tapa-trasera)"
+        stroke="url(#bisel-tapa-trasera)"
+        stroke-width="2.2" />
+    </g>
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- CAPA 2: LOS TRES PRODUCTOS DENTRO                         -->
+  <!-- ========================================================= -->
+  <g id="capa-2-productos" filter="url(#sombra-dispositivos)">
+    <g id="contenido-productos">
+
+      <!-- 2.1 SMARTPHONE (Izquierda) -->
+      <g id="producto-smartphone" transform="translate(168, 274) rotate(-12.5)">
+        <!-- Marco metálico y bisel negro -->
+        <rect x="-37.5" y="-74.5" width="75" height="149" rx="14.5" fill="url(#marco-phone)" />
+        <rect x="-35.5" y="-72.5" width="71" height="145" rx="12.5" fill="#101216" />
+
+        <!-- Pantalla -->
+        <g clip-path="url(#clip-pantalla-phone)">
+          <rect x="-33.5" y="-70.5" width="67" height="141" fill="url(#bg-phone)" />
+          <!-- Formas fluidas del wallpaper -->
+          <circle cx="-18" cy="-46" r="34" fill="#3B9FB4" opacity="0.65" />
+          <ellipse cx="18" cy="-12" rx="30" ry="38" fill="#F6A285" opacity="0.72" />
+          <circle cx="-12" cy="36" r="38" fill="#4669B8" opacity="0.62" />
+
+          <!-- Cámara frontal punch-hole -->
+          <circle cx="0" cy="-63.5" r="2.2" fill="#101215" />
+
+          <!-- Widget de reloj Material You (festoneado simétrico de 12 lóbulos) -->
+          <g transform="translate(14.5, -24)">
+            <g fill="#1D2B3E">
+              <circle cx="0" cy="0" r="12.5" />
+              <circle cx="10.8" cy="0" r="3.9" />
+              <circle cx="-10.8" cy="0" r="3.9" />
+              <circle cx="0" cy="10.8" r="3.9" />
+              <circle cx="0" cy="-10.8" r="3.9" />
+              <circle cx="9.35" cy="5.4" r="3.9" />
+              <circle cx="9.35" cy="-5.4" r="3.9" />
+              <circle cx="-9.35" cy="5.4" r="3.9" />
+              <circle cx="-9.35" cy="-5.4" r="3.9" />
+              <circle cx="5.4" cy="9.35" r="3.9" />
+              <circle cx="5.4" cy="-9.35" r="3.9" />
+              <circle cx="-5.4" cy="9.35" r="3.9" />
+              <circle cx="-5.4" cy="-9.35" r="3.9" />
+            </g>
+            <!-- Manecillas -->
+            <line x1="0" y1="0" x2="-5.8" y2="-3.6" stroke="#EDF4FA" stroke-width="2.1" stroke-linecap="round" />
+            <line x1="0" y1="0" x2="2.4" y2="7.2" stroke="#EDF4FA" stroke-width="1.9" stroke-linecap="round" />
+            <circle cx="0" cy="0" r="1.4" fill="#EDF4FA" />
+          </g>
+
+          <!-- Widget circular oscuro inferior-izquierdo (asoma sobre el borde esmerilado) -->
+          <circle cx="-12.5" cy="3" r="14.2" fill="#1B283A" />
+
+          <!-- Cuadrícula de iconos y barra inferior (generan bokeh colorido detrás del vidrio) -->
+          <circle cx="-20" cy="27" r="5.8" fill="#FF845C" />
+          <circle cx="-6.5" cy="27" r="5.8" fill="#54C6FA" />
+          <circle cx="7" cy="27" r="5.8" fill="#FFD552" />
+          <circle cx="20.5" cy="27" r="5.8" fill="#7AD483" />
+
+          <circle cx="-20" cy="44" r="5.8" fill="#5C70C9" />
+          <circle cx="-6.5" cy="44" r="5.8" fill="#F77E96" />
+          <circle cx="7" cy="44" r="5.8" fill="#2CB5A6" />
+          <circle cx="20.5" cy="44" r="5.8" fill="#5D8BF4" />
+
+          <rect x="-24" y="57" width="48" height="7" rx="3.5" fill="#1A2636" opacity="0.72" />
+        </g>
+      </g>
+
+      <!-- 2.2 TABLET (Centro) -->
+      <g id="producto-tablet">
+        <!-- Marco metálico y bisel negro -->
+        <rect x="204" y="187" width="114" height="170" rx="13.5" fill="url(#marco-tablet)" />
+        <rect x="206.5" y="189.5" width="109" height="165" rx="11" fill="#111317" />
+        <!-- Cámara superior centrada -->
+        <circle cx="261" cy="191.8" r="1" fill="#2C323B" />
+
+        <!-- Pantalla -->
+        <g clip-path="url(#clip-pantalla-tablet)">
+          <rect x="210" y="194" width="102" height="156" fill="url(#bg-tablet)" />
+          <!-- Olas de color del wallpaper -->
+          <ellipse cx="262" cy="296" rx="50" ry="35" fill="#B8DE42" opacity="0.72" />
+          <ellipse cx="238" cy="242" rx="46" ry="38" fill="#5AC5F5" opacity="0.46" />
+
+          <!-- Widget 1 superior izquierdo (círculo blanco) -->
+          <rect x="218" y="207" width="18" height="18" rx="4.5" fill="#D5EAFA" />
+          <circle cx="227" cy="216" r="6.4" fill="#FFFFFF" />
+
+          <!-- Widget 2 superior izquierdo (notas amarillas) -->
+          <rect x="240" y="207" width="18" height="18" rx="4.5" fill="#FFFFFF" />
+          <path d="M 240 211.5 C 240 209, 242 207, 244.5 207 L 253.5 207 C 256 207, 258 209, 258 211.5 L 258 212.5 L 240 212.5 Z" fill="#F9C92B" />
+
+          <!-- Widget horizontal izquierdo (píldoras de estado) -->
+          <rect x="218" y="229" width="40" height="17" rx="4.5" fill="#FFFFFF" />
+          <rect x="221" y="232.3" width="12.5" height="3.8" rx="1.9" fill="#F6B838" />
+          <rect x="237.5" y="232.3" width="17" height="3.8" rx="1.9" fill="#E86CA0" />
+          <rect x="221" y="239.2" width="12.5" height="3.8" rx="1.9" fill="#D2DAE3" />
+          <rect x="237.5" y="239.2" width="17" height="3.8" rx="1.9" fill="#59CA7E" />
+
+          <!-- Widget grande superior derecho (lista de tareas) -->
+          <rect x="263" y="207" width="40" height="39" rx="5.5" fill="#FFFFFF" />
+          <!-- Fila 1 -->
+          <circle cx="268" cy="215.5" r="1.7" fill="#CED6E0" />
+          <rect x="272" y="213.6" width="19" height="3.8" rx="1.9" fill="#DCE2EA" />
+          <rect x="293.5" y="212.2" width="6.5" height="6.5" rx="1.8" fill="#4D7CFE" />
+          <!-- Fila 2 -->
+          <circle cx="268" cy="226.5" r="1.7" fill="#CED6E0" />
+          <rect x="272" y="224.6" width="19" height="3.8" rx="1.9" fill="#DCE2EA" />
+          <rect x="293.5" y="223.2" width="6.5" height="6.5" rx="1.8" fill="#F59328" />
+          <!-- Fila 3 -->
+          <circle cx="268" cy="237.5" r="1.7" fill="#CED6E0" />
+          <rect x="272" y="235.6" width="19" height="3.8" rx="1.9" fill="#DCE2EA" />
+          <rect x="293.5" y="234.2" width="6.5" height="6.5" rx="1.8" fill="#5D74F5" />
+
+          <!-- Fila media (completamente visible justo arriba del vidrio) -->
+          <!-- Widget azul translúcido -->
+          <rect x="218" y="251" width="40" height="22" rx="5" fill="#1C63B8" opacity="0.78" />
+          <circle cx="224.8" cy="257.5" r="3.4" fill="#F5A62E" />
+          <rect x="232" y="255.8" width="21" height="2.8" rx="1.4" fill="#9ECAFF" opacity="0.65" />
+          <rect x="222" y="264.5" width="32" height="3.6" rx="1.8" fill="#7AB6FC" opacity="0.42" />
+
+          <!-- Icono verde y blanco -->
+          <rect x="265" y="253" width="14" height="14" rx="3.8" fill="url(#icono-verde-tablet)" />
+          <rect x="287" y="253" width="14" height="14" rx="3.8" fill="#FFFFFF" />
+
+          <!-- Iconos inferiores y Dock (visibles desenfocados detrás de la tapa) -->
+          <rect x="219" y="284" width="14" height="14" rx="3.8" fill="#FF9800" />
+          <rect x="240" y="284" width="14" height="14" rx="3.8" fill="#263238" />
+          <rect x="261" y="284" width="14" height="14" rx="3.8" fill="#AB47BC" />
+          <rect x="283" y="284" width="14" height="14" rx="3.8" fill="#29B6F6" />
+
+          <!-- Dock inferior -->
+          <rect x="217" y="330" width="88" height="15" rx="5.5" fill="#FFFFFF" opacity="0.34" />
+          <rect x="222" y="332.5" width="10" height="10" rx="2.8" fill="#4CAF50" />
+          <rect x="238.5" y="332.5" width="10" height="10" rx="2.8" fill="#2196F3" />
+          <rect x="255" y="332.5" width="10" height="10" rx="2.8" fill="#FFCA28" />
+          <rect x="271.5" y="332.5" width="10" height="10" rx="2.8" fill="#EF5350" />
+          <rect x="288" y="332.5" width="10" height="10" rx="2.8" fill="#90CAF9" />
+
+          <!-- Reflejo diagonal sutil sobre el cristal de la tablet -->
+          <polygon points="246,194 312,194 312,262" fill="url(#reflejo-tablet)" />
+        </g>
+      </g>
+
+      <!-- 2.3 SMARTWATCH (Derecha) -->
+      <g id="producto-smartwatch" transform="translate(346, 263) rotate(13)">
+        <!-- Correas superior e inferior -->
+        <path d="M -17 -53 C -17 -55, 17 -55, 17 -53 L 22 -24 L -22 -24 Z" fill="url(#correa-reloj)" />
+        <path d="M -22 24 L 22 24 L 18 62 C 17 65, -17 65, -18 62 Z" fill="url(#correa-reloj)" />
+
+        <!-- Botón lateral -->
+        <rect x="31" y="-8" width="3.8" height="14" rx="1.9" fill="#272B33" />
+
+        <!-- Caja circular y bisel -->
+        <circle cx="0" cy="0" r="32.5" fill="url(#caja-reloj)" stroke="#636B77" stroke-width="0.9" />
+        <circle cx="0" cy="0" r="28.8" fill="#0A0C0F" />
+
+        <!-- Marcadores de hora multicolor -->
+        <g stroke-width="1.9" stroke-linecap="round">
+          <line x1="0" y1="-25" x2="0" y2="-21.2" stroke="#FFFFFF" />
+          <line x1="12.5" y1="-21.6" x2="10.6" y2="-18.3" stroke="#FF5252" />
+          <line x1="21.6" y1="-12.5" x2="18.3" y2="-10.6" stroke="#FF9800" />
+          <line x1="25" y1="0" x2="21.2" y2="0" stroke="#FFD740" />
+          <line x1="21.6" y1="12.5" x2="18.3" y2="10.6" stroke="#69F0AE" />
+          <line x1="12.5" y1="21.6" x2="10.6" y2="18.3" stroke="#40C4FF" />
+          <line x1="0" y1="25" x2="0" y2="21.2" stroke="#536DFE" />
+          <line x1="-12.5" y1="21.6" x2="-10.6" y2="18.3" stroke="#E040FB" />
+          <line x1="-21.6" y1="12.5" x2="-18.3" y2="10.6" stroke="#FF4081" />
+          <line x1="-25" y1="0" x2="-21.2" y2="0" stroke="#FF6E40" />
+          <line x1="-21.6" y1="-12.5" x2="-18.3" y2="-10.6" stroke="#FFC400" />
+          <line x1="-12.5" y1="-21.6" x2="-10.6" y2="-18.3" stroke="#64FFDA" />
+        </g>
+
+        <!-- Complicación superior (clima) -->
+        <circle cx="1.8" cy="-12.6" r="2.1" fill="#FFCA28" />
+        <rect x="-3.4" y="-12" width="6.8" height="3.4" rx="1.7" fill="#FFFFFF" />
+
+        <!-- Aro de actividad izquierdo -->
+        <circle cx="-10.5" cy="4.2" r="5.6" stroke="#1E2B36" stroke-width="1.9" />
+        <path d="M -10.5 -1.4 A 5.6 5.6 0 1 1 -15.4 6.9" stroke="#2ED1E3" stroke-width="1.9" stroke-linecap="round" />
+
+        <!-- Corazón derecho -->
+        <path d="M 10.5 6.4 C 10.5 6.4, 7.8 4.7, 7.8 3.2 C 7.8 2.3, 8.5 1.7, 9.3 1.7 C 9.9 1.7, 10.3 2.1, 10.5 2.5 C 10.7 2.1, 11.1 1.7, 11.7 1.7 C 12.5 1.7, 13.2 2.3, 13.2 3.2 C 13.2 4.7, 10.5 6.4, 10.5 6.4 Z"
+              fill="#F06292" />
+
+        <!-- Manecillas del reloj -->
+        <line x1="0" y1="0" x2="-10.5" y2="-7.2" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" />
+        <line x1="0" y1="0" x2="15.5" y2="-5.5" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" />
+        <line x1="-2.5" y1="-4" x2="4.2" y2="14.5" stroke="#F44336" stroke-width="1.15" stroke-linecap="round" />
+        <circle cx="0" cy="0" r="2.2" fill="#FFFFFF" />
+        <circle cx="0" cy="0" r="1" fill="#F44336" />
+      </g>
+
+    </g>
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- CAPA 3: TAPA FRONTAL ABIERTA CON DESENFOQUE ESMERILADO    -->
+  <!-- ========================================================= -->
+  <g id="capa-3-tapa-frontal-desenfoque" filter="url(#sombra-tapa-frontal)">
+    <g clip-path="url(#clip-tapa-frontal)">
+      <!-- Escena unificada detrás del vidrio, desenfocada ópticamente en un solo paso -->
+      <g filter="url(#desenfoque-vidrio-frosted)">
+        <!-- Referencia clara de fondo para que las alas sobresalientes se difuminen en blanco lechoso -->
+        <rect x="30" y="180" width="452" height="270" fill="#FBF5F0" fill-opacity="0.92" />
+        <use href="#contenido-tapa-trasera" />
+        <use href="#contenido-productos" />
+      </g>
+
+      <!-- Velos translúcidos del acrílico esmerilado y brillo lateral -->
+      <use href="#forma-tapa-frontal" fill="url(#vidrio-velo-vertical)" />
+      <use href="#forma-tapa-frontal" fill="url(#vidrio-brillo-alas)" />
+
+      <!-- Textura micro-satinada (efecto vidrio arenado) -->
+      <rect x="80" y="268" width="352" height="134" filter="url(#textura-esmerilado)" opacity="0.055" />
+
+      <!-- Grosor interior sutil del vidrio -->
+      <use href="#forma-tapa-frontal" fill="none" stroke="url(#borde-vidrio-interno)" stroke-width="5" />
+      <!-- Sombra de contacto ultrafina justo bajo el labio superior -->
+      <line x1="94" y1="273.8" x2="418" y2="273.8" stroke="#C96F28" stroke-opacity="0.14" stroke-width="1.4" />
+    </g>
+
+    <!-- Borde biselado exterior y filo especular superior -->
+    <use href="#forma-tapa-frontal" fill="none" stroke="url(#borde-vidrio-externo)" stroke-width="2" />
+    <line x1="103" y1="271.8" x2="409" y2="271.8" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="1.4" stroke-linecap="round" />
+  </g>
+</svg>

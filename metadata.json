@@ -1,0 +1,6 @@
+{
+  "name": "Mi Colección",
+  "description": "Catálogo comercial offline-first con Material 3 Expressive, Room FTS4, importación/exportación ZIP, paquetes Muse, fichas promocionales por variante y bóveda biométrica para Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
