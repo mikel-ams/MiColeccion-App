@@ -188,8 +188,8 @@ internal fun StatusClientsModalOverlay(
                 .widthIn(max = 560.dp)
                 .heightIn(min = 280.dp, max = 640.dp)
                 .then(cardModifier)
-                .clip(RoundedCornerShape(28.dp))
-                .liquidGlass(shape = RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(32.dp))
+                .liquidGlass(shape = RoundedCornerShape(32.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -565,8 +565,8 @@ internal fun NewClientModalOverlay(
                 .widthIn(max = 520.dp)
                 .heightIn(max = 720.dp)
                 .then(cardModifier)
-                .clip(RoundedCornerShape(28.dp))
-                .liquidGlass(shape = RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(32.dp))
+                .liquidGlass(shape = RoundedCornerShape(32.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.ui.components.ExpressiveTransitions
+import com.example.ui.components.ExpressiveNavIcon
+import androidx.compose.ui.res.painterResource
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -65,7 +68,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.ExpressiveAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -155,12 +158,14 @@ private enum class MainTab(
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
-    val testTag: String
+    val testTag: String,
+    val navDrawable: Int,
+    val iconRotation: Float
 ) {
-    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog"),
-    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse"),
-    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients"),
-    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
+    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog", R.drawable.nav_library_big, 8f),
+    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse", R.drawable.nav_file_archive, -8f),
+    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients", R.drawable.nav_users, 0f),
+    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings", R.drawable.nav_settings, 24f)
 }
 
 private sealed interface SubRoute {
@@ -633,8 +638,8 @@ private fun MiColeccionRoot(
                                             onClick = { activeTab = tab },
                                             icon = {
                                                 Icon(
-                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = tab.label
+                                                    painter = painterResource(tab.navDrawable),
+                                                    contentDescription = null
                                                 )
                                             },
                                             label = { Text(tab.label) },
@@ -655,17 +660,12 @@ private fun MiColeccionRoot(
                                     AnimatedContent(
                                         targetState = Pair(subRoute, activeTab),
                                         transitionSpec = {
-                                            val isNewProductShared = openedEditorFromFab && (
-                                                targetState.first == SubRoute.Editor ||
-                                                    initialState.first == SubRoute.Editor
-                                                )
-                                            if (isNewProductShared && !reduceMotion) {
-                                                // Smooth crossfade lets the FAB color dissolve cleanly into the neutral modal surface
-                                                fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
-                                                    fadeOut(tween(180, easing = FastOutSlowInEasing)) using SizeTransform(clip = false)
-                                            } else {
-                                                fadeIn(tween(240)) togetherWith fadeOut(tween(180))
-                                            }
+                                            val shared = initialState.first != SubRoute.None || targetState.first != SubRoute.None
+                                            val forward = if (initialState.second != targetState.second) {
+                                                targetState.second.ordinal > initialState.second.ordinal
+                                            } else targetState.first != SubRoute.None
+                                            ExpressiveTransitions.window(reduceMotion, forward, shared)
+                                                .using(SizeTransform(clip = false))
                                         },
                                         label = "main_nav_transition",
                                         modifier = Modifier.fillMaxSize()
@@ -733,7 +733,10 @@ private fun MiColeccionRoot(
                                                     onOpenDrawer = { scope.launch { drawerState.open() } },
                                                     onBack = {
                                                         subRoute = currentSub.returnProductId?.let { SubRoute.Detail(it) } ?: SubRoute.None
-                                                    }
+                                                    },
+                                                    sharedTransitionScope = this@SharedTransitionLayout,
+                                                    animatedVisibilityScope = this@AnimatedContent,
+                                                    sharedProductId = currentSub.returnProductId
                                                 )
                                             }
 
@@ -893,14 +896,12 @@ private fun MiColeccionRoot(
                     // FloatingBottomNavBar rendered as a sibling ABOVE hazeSource so Haze blurs the FULL scene underneath
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !useRail && subRoute is SubRoute.None && !isImeVisible && !isAnySearchOpen,
-                        enter = slideInVertically { it } + fadeIn(tween(180)),
-                        exit = slideOutVertically { it } + fadeOut(tween(140)),
+                        enter = if (com.example.ui.theme.LocalGlassSettings.current.reduceMotion) androidx.compose.animation.EnterTransition.None else slideInVertically(GelMotion.snappy()) { it } + fadeIn(tween(180)),
+                        exit = if (com.example.ui.theme.LocalGlassSettings.current.reduceMotion) androidx.compose.animation.ExitTransition.None else slideOutVertically { it } + fadeOut(tween(140)),
                         modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
                     ) {
                         val reduceMotion = com.example.ui.theme.LocalGlassSettings.current.reduceMotion
-                        val iconSecondarySelected = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.56f)
-                        val iconSecondaryUnselected = MaterialTheme.colorScheme.primary
-                        val navItems = remember(reduceMotion, iconSecondarySelected, iconSecondaryUnselected) {
+                        val navItems = remember(reduceMotion) {
                             MainTab.entries.map { tab ->
                                 FloatingNavItem(
                                     value = tab,
@@ -909,41 +910,14 @@ private fun MiColeccionRoot(
                                     unselectedIcon = tab.unselectedIcon,
                                     testTag = tab.testTag,
                                     iconContent = { isSelected, tint ->
-                                        val secondaryTint = if (isSelected) {
-                                            iconSecondarySelected
-                                        } else {
-                                            iconSecondaryUnselected
-                                        }
-                                        when (tab) {
-                                            MainTab.CATALOG -> AnimatedCatalogNavIcon(
-                                                selected = isSelected,
-                                                tint = tint,
-                                                secondaryTint = secondaryTint,
-                                                reduceMotion = reduceMotion,
-                                                modifier = Modifier.size(23.dp)
-                                            )
-                                            MainTab.MUSE -> AnimatedZipsNavIcon(
-                                                selected = isSelected,
-                                                tint = tint,
-                                                secondaryTint = secondaryTint,
-                                                reduceMotion = reduceMotion,
-                                                modifier = Modifier.size(23.dp)
-                                            )
-                                            MainTab.CLIENTS -> AnimatedClientsNavIcon(
-                                                selected = isSelected,
-                                                tint = tint,
-                                                secondaryTint = secondaryTint,
-                                                reduceMotion = reduceMotion,
-                                                modifier = Modifier.size(23.dp)
-                                            )
-                                            MainTab.SETTINGS -> AnimatedSettingsNavIcon(
-                                                selected = isSelected,
-                                                tint = tint,
-                                                secondaryTint = secondaryTint,
-                                                reduceMotion = reduceMotion,
-                                                modifier = Modifier.size(23.dp)
-                                            )
-                                        }
+                                        ExpressiveNavIcon(
+                                            drawable = tab.navDrawable,
+                                            selected = isSelected,
+                                            tint = tint,
+                                            reduceMotion = reduceMotion,
+                                            rotation = tab.iconRotation,
+                                            modifier = Modifier.size(24.dp)
+                                        )
                                     }
                                 )
                             }
@@ -965,7 +939,7 @@ private fun MiColeccionRoot(
             )
 
             pendingFolderSyncUri?.let { folderUri ->
-                AlertDialog(
+                ExpressiveAlertDialog(
                     onDismissRequest = { pendingFolderSyncUri = null },
                     title = { Text("Sincronizar carpeta") },
                     text = {
@@ -975,22 +949,22 @@ private fun MiColeccionRoot(
                     },
                     confirmButton = {
                         Button(
-                            onClick = {
+                            onClick = { close {
                                 pendingFolderSyncUri = null
                                 zipMuseVm.syncFromWorkspaceFolder(folderUri, ZipImportMode.MERGE)
-                            }
+                            } }
                         ) { Text("Fusionar") }
                     },
                     dismissButton = {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(
-                                onClick = { pendingFolderSyncUri = null }
+                                onClick = { close { pendingFolderSyncUri = null } }
                             ) { Text("Cancelar") }
                             TextButton(
-                                onClick = {
+                                onClick = { close {
                                     pendingFolderSyncUri = null
                                     zipMuseVm.syncFromWorkspaceFolder(folderUri, ZipImportMode.REPLACE)
-                                }
+                                } }
                             ) { Text("Reemplazar", color = MaterialTheme.colorScheme.error) }
                         }
                     }

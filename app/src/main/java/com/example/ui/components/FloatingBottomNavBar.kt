@@ -1,11 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,23 +82,24 @@ fun <T> FloatingBottomNavBar(
     val colorScheme = MaterialTheme.colorScheme
     val selectedIndex = items.indexOfFirst { it.value == selected }.coerceAtLeast(0)
 
-    // Opposite contrast surface strictly for the floating bottom navigation bar:
-    // Light theme -> dark frosted bar (#1E1E1E / #2B2B2B); Dark theme -> light frosted bar (#FFF8F0 / #FFFFFF)
-    val navSurfaceBase = if (glass.isDark) Color(0xFFFFF8F0) else Color(0xFF1F1F1F)
-    val navSurfaceSolid = if (glass.isDark) Color(0xFFFFFFFF) else Color(0xFF2B2B2B)
-    val navContentUnselected = if (glass.isDark) Color(0xFF2B2B2B) else Color(0xFFFFF8F0)
+    // Approved medium floating bar: tonal glass in the active theme.
+    val navSurfaceBase = colorScheme.surfaceContainerHigh
+    val navSurfaceSolid = colorScheme.surfaceContainerHigh
+    val navContentUnselected = colorScheme.onSurface
 
     val crystalTint = navSurfaceBase.copy(
-        alpha = if (glass.isDark) 0.88f else 0.86f
+        alpha = if (glass.isDark) 0.69f else 0.70f
     )
     val saturationFilter = remember { FrostedBlurTokens.gentleSaturationFilter() }
-    val hazeStyle = remember(crystalTint, navSurfaceBase, glass.isDark, saturationFilter) {
+    val contrastFilter = remember { FrostedBlurTokens.navBackdropContrastFilter() }
+    val hazeStyle = remember(crystalTint, navSurfaceBase, glass.isDark, saturationFilter, contrastFilter) {
         HazeBlurStyle {
             blurEnabled(true)
             blurRadius(FrostedBlurTokens.NavPillBlurRadius)
             backgroundColor(navSurfaceBase)
             colorEffects(
                 listOf(
+                    HazeColorEffect.colorFilter(contrastFilter),
                     HazeColorEffect.colorFilter(saturationFilter),
                     HazeColorEffect.tint(crystalTint)
                 )
@@ -128,12 +134,12 @@ fun <T> FloatingBottomNavBar(
         Modifier
             .clip(CircleShape)
             .background(navSurfaceSolid, CircleShape)
-            .border(1.dp, if (glass.isDark) Color(0xFFE0D7CD) else Color(0xFF3E3E3E), CircleShape)
+            .border(1.dp, colorScheme.outlineVariant, CircleShape)
     } else {
         Modifier
             .clip(CircleShape)
             .background(navSurfaceBase.copy(alpha = 0.94f), CircleShape)
-            .border(1.dp, if (glass.isDark) Color(0xFFE0D7CD) else Color(0xFF3E3E3E), CircleShape)
+            .border(1.dp, colorScheme.outlineVariant, CircleShape)
             .glassTopHighlight(shape = CircleShape, strokeWidth = 1.15.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
     }
 
@@ -185,7 +191,8 @@ fun <T> FloatingBottomNavBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEachIndexed { index, item ->
@@ -193,8 +200,15 @@ fun <T> FloatingBottomNavBar(
                     val tint by animateColorAsState(
                         targetValue = if (isSelected) colorScheme.onPrimary
                         else navContentUnselected.copy(alpha = 0.90f),
-                        animationSpec = tween(180),
+                        animationSpec = tween(if (glass.reduceMotion) 0 else 180),
                         label = "floating_nav_tint"
+                    )
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (pressed && !glass.reduceMotion) 0.85f else 1f,
+                        animationSpec = if (glass.reduceMotion) tween(0) else GelMotion.bouncy(),
+                        label = "nav_press"
                     )
                     Column(
                         modifier = Modifier
@@ -202,28 +216,31 @@ fun <T> FloatingBottomNavBar(
                             .fillMaxHeight()
                             .clip(CircleShape)
                             .testTag(item.testTag)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (!isSelected) {
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(item.value)
+                                    if (!isSelected) onSelect(item.value)
                                 }
-                            },
+                            ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
+                        Box(Modifier.graphicsLayer { scaleX = pressScale; scaleY = pressScale }) {
                         val customIcon = item.iconContent
                         if (customIcon != null) {
                             customIcon(isSelected, tint)
                         } else {
                             Icon(
                                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                contentDescription = item.label,
+                                contentDescription = null,
                                 tint = tint,
                                 modifier = Modifier.size(22.dp)
                             )
+                        }
                         }
                         Text(
                             text = item.label,

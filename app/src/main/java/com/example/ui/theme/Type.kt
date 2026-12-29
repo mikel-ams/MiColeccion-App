@@ -80,7 +80,7 @@ val AppTypography = Typography(
     titleSmall = TextStyle(
         fontFamily = InstrumentSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.5.sp,
+        fontSize = 14.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.sp
     ),
@@ -94,7 +94,7 @@ val AppTypography = Typography(
     bodyMedium = TextStyle(
         fontFamily = InstrumentSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
+        fontSize = 14.sp,
         lineHeight = 19.sp,
         letterSpacing = 0.1.sp
     ),
@@ -115,14 +115,14 @@ val AppTypography = Typography(
     labelMedium = TextStyle(
         fontFamily = InstrumentSansFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.5.sp,
+        fontSize = 12.sp,
         lineHeight = 15.sp,
         letterSpacing = 0.2.sp
     ),
     labelSmall = TextStyle(
         fontFamily = InstrumentSansFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.5.sp,
+        fontSize = 12.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.25.sp
     )

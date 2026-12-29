@@ -43,10 +43,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * navigation pill, and the modal drawer blur text and photos cleanly without halos.
  */
 object FrostedBlurTokens {
-    val HeaderBlurRadius: Dp = 26.dp
-    val HeaderFadeTail: Dp = 24.dp
-    val BottomEdgeBlurRadius: Dp = 26.dp
     val NavPillBlurRadius: Dp = 28.dp
+    val HeaderBlurRadius: Dp = NavPillBlurRadius / 2f
+    val HeaderFadeTail: Dp = 24.dp
+    val BottomEdgeBlurRadius: Dp = NavPillBlurRadius / 2f
     val DrawerBlurRadius: Dp = 30.dp
     val BottomFadeDistance: Dp = 96.dp
 
@@ -60,6 +60,18 @@ object FrostedBlurTokens {
 
     fun navPillTintAlpha(isDark: Boolean): Float = if (isDark) 0.72f else 0.76f
     fun drawerTintAlpha(): Float = 0.88f
+
+    // Contrast around the mid-point, on the captured background only. Alpha is unchanged.
+    fun navBackdropContrastFilter(): ColorFilter {
+        val contrast = 1.18f
+        val offset = 128f * (1f - contrast)
+        return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            contrast, 0f, 0f, 0f, offset,
+            0f, contrast, 0f, 0f, offset,
+            0f, 0f, contrast, 0f, offset,
+            0f, 0f, 0f, 1f, 0f
+        )))
+    }
 
     fun gentleSaturationFilter(): ColorFilter = ColorFilter.colorMatrix(
         ColorMatrix().apply { setToSaturation(1.05f) }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.ExpressiveTransitions
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -96,7 +97,7 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewHeadline
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.ExpressiveAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -382,13 +383,10 @@ fun ClientsScreen(
             AnimatedContent(
                 targetState = activeModal,
                 transitionSpec = {
-                    if (reduceMotion) {
-                        fadeIn(tween(90)) togetherWith fadeOut(tween(90))
-                    } else {
-                        // Smooth crossfade lets source pill/FAB color blend cleanly into neutral modal surface
-                        fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(180, easing = FastOutSlowInEasing)) using SizeTransform(clip = false)
-                    }
+                    ExpressiveTransitions.sheet(
+                        reduced = reduceMotion,
+                        opening = targetState !is ClientsModalState.None
+                    ).using(SizeTransform(clip = false))
                 },
                 label = "clients_shared_modal_transition"
             ) { modalState ->
@@ -1508,7 +1506,7 @@ fun ClientsScreen(
     }
 
     paymentTarget?.let { target ->
-        AlertDialog(
+        ExpressiveAlertDialog(
             onDismissRequest = { if (!uiState.isUpdatingPayment) paymentTarget = null },
             title = { Text("Registrar pago") },
             text = {
@@ -1519,7 +1517,7 @@ fun ClientsScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Se verificará la columna A y solo se actualizará la columna D (Fecha de inicio) en la fila ${target.sheetRowNumber}. La fórmula de la columna E permanecerá intacta.",
+                        text = "Fecha actual: ${target.startDateRaw}. Solo se actualizará la fecha de inicio en Google Sheets; se conservará la fórmula de vencimiento y los demás datos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1530,7 +1528,7 @@ fun ClientsScreen(
                             paymentDateError = null
                         },
                         label = { Text("Nueva fecha de inicio (DD/MM/YYYY)") },
-                        placeholder = { Text("27/12/2026") },
+                        placeholder = { Text(SubscriptionDateParser.formatDdMmYyyy(uiState.today)) },
                         singleLine = true,
                         isError = paymentDateError != null,
                         modifier = Modifier
@@ -1554,8 +1552,10 @@ fun ClientsScreen(
                             paymentDateError = "Usa una fecha válida DD/MM/YYYY."
                         } else {
                             val clean = paymentDateDraft.trim()
-                            paymentTarget = null
-                            viewModel.registerPayment(context, target, clean)
+                            close {
+                                paymentTarget = null
+                                viewModel.registerPayment(context, target, clean)
+                            }
                         }
                     },
                     modifier = Modifier.testTag("confirm_register_payment_button")
@@ -1566,7 +1566,7 @@ fun ClientsScreen(
             dismissButton = {
                 TextButton(
                     enabled = !uiState.isUpdatingPayment,
-                    onClick = { paymentTarget = null }
+                    onClick = { close { paymentTarget = null } }
                 ) {
                     Text("Cancelar")
                 }
@@ -2831,7 +2831,7 @@ private fun ServiceCostsDialog(
         costs.sortedBy { it.serviceName.lowercase(Locale.ROOT) }
     }
 
-    AlertDialog(
+    ExpressiveAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -3115,7 +3115,7 @@ private fun ServiceCostsDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = onDismiss,
+                onClick = { close(onDismiss) },
                 modifier = Modifier.testTag("service_costs_close_button")
             ) {
                 Text("Cerrar")

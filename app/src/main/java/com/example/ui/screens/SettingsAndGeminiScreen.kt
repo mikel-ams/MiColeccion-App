@@ -1,6 +1,19 @@
 package com.example.ui.screens
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SizeTransform
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.ui.components.ExpressiveTransitions
+import com.example.ui.components.optionalSharedCardBounds
+import com.example.ui.theme.LocalGlassSettings
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
@@ -128,6 +141,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SettingsAndGeminiScreen(
     prefs: AppPreferences,
@@ -237,24 +251,85 @@ fun SettingsAndGeminiScreen(
         settingsViewModel.refreshDiagnostics()
     }
 
-    val scrollState = rememberScrollState()
-    val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
-    ReportBottomBlurVisibility(screenKey = "SETTINGS", visibility = bottomBlurVisibility)
+    // Each configuration area has its own destination; forms remain owned by this screen.
+    var activeSection by rememberSaveable { mutableStateOf<String?>(null) }
+    val reduceMotion = LocalGlassSettings.current.reduceMotion
+    val sections = listOf(
+        Triple("appearance", "Apariencia y accesibilidad", Icons.Rounded.Palette),
+        Triple("folder", "Carpeta de trabajo", Icons.Rounded.FolderOpen),
+        Triple("backup", "Datos y respaldo ZIP", Icons.Rounded.FolderZip),
+        Triple("gemini", "Gemini IA y bóveda biométrica", Icons.Rounded.AutoAwesome),
+        Triple("groups", "Grupos y subgrupos", Icons.Rounded.Groups),
+        Triple("providers", "Proveedores", Icons.Rounded.Storefront),
+        Triple("services", "Gestión y Suscripciones", Icons.Rounded.People),
+        Triple("diagnostics", "Diagnóstico local", Icons.Rounded.Memory)
+    )
+    BackHandler(enabled = activeSection != null) { activeSection = null }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(headerHazeState)
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp)
-                .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+            AnimatedContent(
+                targetState = activeSection,
+                transitionSpec = {
+                    ExpressiveTransitions.window(reduceMotion, targetState != null, shared = true)
+                        .using(SizeTransform(clip = false))
+                },
+                label = "settings_shared_sections"
+            ) { section ->
+                val scrollState = rememberScrollState()
+                val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
+                if (section == activeSection) ReportBottomBlurVisibility("SETTINGS", bottomBlurVisibility)
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                        .hazeSource(headerHazeState)
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 16.dp)
+                        .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (section == null) {
+                        sections.forEachIndexed { index, (id, title, icon) ->
+                            if (index in listOf(0, 1, 3, 7)) {
+                                Text(
+                                    when (index) {
+                                        0 -> "Personalización"
+                                        1 -> "Colección"
+                                        3 -> "Servicios y organización"
+                                        else -> "Mantenimiento"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            val shape = RoundedCornerShape(24.dp)
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = shape,
+                                onClick = { activeSection = id },
+                                modifier = Modifier.fillMaxWidth()
+                                    .optionalSharedCardBounds("settings_$id", this@SharedTransitionLayout, this@AnimatedContent, shape)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(12.dp).size(24.dp))
+                                    }
+                                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    if (section == "appearance") {
             // Appearance
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_appearance", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -383,11 +458,13 @@ fun SettingsAndGeminiScreen(
                     onCheckedChange = { scope.launch { settingsViewModel.setReduceTransparency(it) } }
                 )
             }
-
+                    }
+                    if (section == "folder") {
             // Linked phone folder (SAF OpenDocumentTree)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_folder", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -466,11 +543,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-
+                    }
+                    if (section == "backup") {
             // Data & ZIP backup
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_backup", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -506,11 +585,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-
+                    }
+                    if (section == "gemini") {
             // Gemini BYOK & Biometric Vault
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_gemini", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -681,11 +762,13 @@ fun SettingsAndGeminiScreen(
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
-
+                    }
+                    if (section == "groups") {
             // Groups & subgroups management (collapsible parent cards with per-level ordering)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_groups", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -868,11 +951,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-
+                    }
+                    if (section == "providers") {
             // Providers management
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_providers", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -927,11 +1012,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-
+                    }
+                    if (section == "services") {
             // Gestión y Suscripciones (Google Sheets API v4 OAuth + payment placeholders)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_services", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1275,11 +1362,13 @@ fun SettingsAndGeminiScreen(
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
-
+                    }
+                    if (section == "diagnostics") {
             // Internal Diagnostics card (v1.13.3 parity)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .optionalSharedCardBounds("settings_diagnostics", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
                     .liquidGlass(shape = RoundedCornerShape(22.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1376,6 +1465,9 @@ fun SettingsAndGeminiScreen(
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
+                    }
+                }
+            }
         }
 
         FloatingTopBlurHeader(
@@ -1385,10 +1477,11 @@ fun SettingsAndGeminiScreen(
                 .onSizeChanged { headerHeightPx = it.height }
         ) {
             TopAppBar(
-                title = { Text("Ajustes", style = MaterialTheme.typography.headlineMedium) },
+                title = { Text(sections.firstOrNull { it.first == activeSection }?.second ?: "Ajustes", style = MaterialTheme.typography.headlineMedium) },
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
+                    IconButton(onClick = { if (activeSection != null) activeSection = null else onOpenDrawer() }) {
+                        if (activeSection == null) Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
+                        else Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver a Ajustes")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),

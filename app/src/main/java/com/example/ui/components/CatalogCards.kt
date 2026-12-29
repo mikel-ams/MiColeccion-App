@@ -413,8 +413,8 @@ fun CatalogGridCard(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
-    val shape = RoundedCornerShape(22.dp)
-    val imgShape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(28.dp)
+    val imgShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 10.dp, bottomEnd = 10.dp)
     val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
     val providerChips = remember(product.providerPrices, product.providerIds, providers) {
         resolveProviderChips(product, providers)
@@ -478,9 +478,9 @@ fun CatalogGridCard(
                 product.currency,
                 prefixFrom = product.hasMultiplePrices
             ),
-            style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+            style = PriceMonoLarge.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.primary,
-            maxLines = 1
+            maxLines = 2
         )
         // 2. Título
         Text(

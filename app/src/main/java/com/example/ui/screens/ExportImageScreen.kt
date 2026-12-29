@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import com.example.ui.components.optionalSharedCardBounds
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -95,7 +99,7 @@ import com.example.ui.viewmodel.ExportAndSettingsViewModel
 import com.example.ui.viewmodel.ExportEditorState
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun ExportImageScreen(
     products: List<Product>,
@@ -103,7 +107,10 @@ fun ExportImageScreen(
     viewModel: ExportAndSettingsViewModel,
     mediaStorage: MediaStorageManager,
     onOpenDrawer: () -> Unit,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    sharedProductId: String? = null
 ) {
     if (onBack != null) {
         androidx.activity.compose.BackHandler(onBack = onBack)
@@ -125,7 +132,7 @@ fun ExportImageScreen(
     val selectedOption = selectedProduct?.options?.firstOrNull { it.id == exportState.selectedOptionId }
         ?: selectedProduct?.options?.firstOrNull()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = if (sharedProductId != null) Modifier.fillMaxSize().optionalSharedCardBounds("export_$sharedProductId", sharedTransitionScope, animatedVisibilityScope, RoundedCornerShape(28.dp)) else Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize().hazeSource(headerHazeState)) {
         if (selectedProduct == null) {
             Column(
@@ -281,7 +288,7 @@ fun ExportImageScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Formato de anuncio", style = MaterialTheme.typography.titleMedium)
+                Text("Formato de anuncio", style = MaterialTheme.typography.headlineSmall)
                 SegmentedSlider(
                     options = AdCardFormat.entries,
                     selected = exportState.format,
@@ -295,7 +302,7 @@ fun ExportImageScreen(
                     onSelect = viewModel::setAdFormat
                 )
 
-                Text("Estilo visual", style = MaterialTheme.typography.titleMedium)
+                Text("Estilo visual", style = MaterialTheme.typography.headlineSmall)
                 SegmentedSlider(
                     options = AdCardTheme.entries,
                     selected = exportState.cardTheme,

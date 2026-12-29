@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -65,7 +66,7 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.ExpressiveAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -295,7 +296,8 @@ fun ProductDetailScreen(
                     onClick = onExportImage,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .heightIn(min = 50.dp)
+                        .optionalSharedCardBounds("export_${product.id}", sharedTransitionScope, animatedVisibilityScope, CircleShape)
                         .testTag("detail_export_button")
                 ) {
                     Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -459,7 +461,7 @@ fun ProductDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onEdit, modifier = Modifier.testTag("detail_edit_button")) {
+                    IconButton(onClick = onEdit, modifier = Modifier.optionalSharedCardBounds("edit_${product.id}", sharedTransitionScope, animatedVisibilityScope, CircleShape).testTag("detail_edit_button")) {
                         Icon(
                             Icons.Rounded.Edit,
                             contentDescription = "Editar producto",
@@ -484,21 +486,21 @@ fun ProductDetailScreen(
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        ExpressiveAlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Eliminar producto") },
             text = { Text("¿Deseas eliminar \"${product.name}\" de tu catálogo local?") },
             confirmButton = {
                 TextButton(
-                    onClick = {
+                    onClick = { close {
                         confirmDelete = false
                         onDelete()
-                    },
+                    } },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) { Text("Eliminar") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") }
+                TextButton(onClick = { close { confirmDelete = false } }) { Text("Cancelar") }
             }
         )
     }
@@ -579,6 +581,8 @@ fun ProductEditorScreen(
                 clipInOverlayDuringTransition = OverlayClip(modalShape)
             )
         }
+    } else if (uiState.isEditingExisting) {
+        Modifier.optionalSharedCardBounds("edit_${uiState.productId}", sharedTransitionScope, animatedVisibilityScope, modalShape)
     } else {
         Modifier
     }
@@ -727,7 +731,7 @@ fun ProductEditorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Imágenes (WebP)", style = MaterialTheme.typography.titleMedium)
+                    Text("Imágenes y datos", style = MaterialTheme.typography.headlineSmall)
                     TextButton(
                         onClick = viewModel::detectColorNow,
                         enabled = !uiState.isAiBusy && uiState.imagePaths.isNotEmpty()
@@ -969,7 +973,7 @@ fun ProductEditorScreen(
             )
 
             // Commercial modality (mandatory business rules!)
-            Text("Modalidad comercial", style = MaterialTheme.typography.titleMedium)
+            Text("Modalidad comercial", style = MaterialTheme.typography.headlineSmall)
             SegmentedSlider(
                 options = CommercialModality.entries,
                 selected = uiState.modality,
@@ -1143,7 +1147,7 @@ fun ProductEditorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Etiquetas editables", style = MaterialTheme.typography.titleMedium)
+                    Text("Etiquetas editables", style = MaterialTheme.typography.headlineSmall)
                     TextButton(
                         enabled = !uiState.isAiBusy,
                         onClick = { viewModel.suggestTagsWithAi(allCatalogTags) },

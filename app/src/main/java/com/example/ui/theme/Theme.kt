@@ -122,17 +122,17 @@ val LocalGlassSettings = staticCompositionLocalOf {
 fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
     AccentColorVariant.OBSIDIANA_AMBAR -> darkColorScheme(
         primary = ObsidianaPrimary,
-        onPrimary = ObsidianaOnPrimary,
+        onPrimary = Color(0xFF141210),
         primaryContainer = ObsidianaPrimaryContainerDark,
         onPrimaryContainer = ObsidianaOnPrimaryContainerDark,
         secondary = ObsidianaSecondary,
         onSecondary = ObsidianaOnPrimary,
         secondaryContainer = ObsidianaSecondaryContainerDark,
         onSecondaryContainer = ObsidianaOnSecondaryContainerDark,
-        tertiary = ObsidianaTertiary,
-        onTertiary = Color.White,
+        tertiary = Color(0xFF8ED5B4),
+        onTertiary = Color(0xFF06261B),
         tertiaryContainer = ObsidianaTertiaryContainerDark,
-        onTertiaryContainer = ObsidianaTertiary,
+        onTertiaryContainer = Color(0xFF8ED5B4),
         background = EditorialDarkBackgroundWarm,
         onBackground = EditorialDarkText,
         surface = EditorialDarkSurface,
@@ -152,18 +152,18 @@ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (varia
         onErrorContainer = OnErrorContainerDark
     )
     AccentColorVariant.TERRACOTA_REFINADA -> darkColorScheme(
-        primary = TerracotaPrimary,
-        onPrimary = TerracotaOnPrimary,
+        primary = Color(0xFFF2A18A),
+        onPrimary = Color(0xFF141210),
         primaryContainer = TerracotaPrimaryContainerDark,
         onPrimaryContainer = TerracotaOnPrimaryContainerDark,
         secondary = TerracotaSecondary,
         onSecondary = Color(0xFF281B0E),
         secondaryContainer = TerracotaSecondaryContainerDark,
         onSecondaryContainer = TerracotaOnSecondaryContainerDark,
-        tertiary = TerracotaTertiary,
-        onTertiary = Color.White,
+        tertiary = Color(0xFF8ED5B4),
+        onTertiary = Color(0xFF06261B),
         tertiaryContainer = TerracotaTertiaryContainerDark,
-        onTertiaryContainer = TerracotaTertiary,
+        onTertiaryContainer = Color(0xFF8ED5B4),
         background = EditorialDarkBackgroundWarm,
         onBackground = EditorialDarkText,
         surface = EditorialDarkSurface,
@@ -183,18 +183,18 @@ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (varia
         onErrorContainer = OnErrorContainerDark
     )
     AccentColorVariant.PLATINO_COBALTO -> darkColorScheme(
-        primary = PlatinoPrimary,
-        onPrimary = PlatinoOnPrimary,
+        primary = Color(0xFF9DBBFF),
+        onPrimary = Color(0xFF141210),
         primaryContainer = PlatinoPrimaryContainerDark,
         onPrimaryContainer = PlatinoOnPrimaryContainerDark,
         secondary = PlatinoSecondary,
         onSecondary = Color(0xFF141821),
         secondaryContainer = PlatinoSecondaryContainerDark,
         onSecondaryContainer = PlatinoOnSecondaryContainerDark,
-        tertiary = PlatinoTertiary,
+        tertiary = Color(0xFF8ED5B4),
         onTertiary = Color(0xFF06261B),
         tertiaryContainer = PlatinoTertiaryContainerDark,
-        onTertiaryContainer = PlatinoTertiary,
+        onTertiaryContainer = Color(0xFF8ED5B4),
         background = EditorialDarkBackgroundCool,
         onBackground = EditorialDarkText,
         surface = EditorialDarkSurface,
@@ -217,15 +217,15 @@ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (varia
 
 fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
     AccentColorVariant.OBSIDIANA_AMBAR -> lightColorScheme(
-        primary = ObsidianaPrimary,
-        onPrimary = ObsidianaOnPrimary,
+        primary = Color(0xFF805600),
+        onPrimary = Color.White,
         primaryContainer = ObsidianaPrimaryContainerLight,
         onPrimaryContainer = ObsidianaOnPrimaryContainerLight,
-        secondary = ObsidianaSecondary,
+        secondary = Color(0xFF795D2C),
         onSecondary = Color.White,
         secondaryContainer = ObsidianaSecondaryContainerLight,
         onSecondaryContainer = ObsidianaOnSecondaryContainerLight,
-        tertiary = ObsidianaTertiary,
+        tertiary = Color(0xFF145D46),
         onTertiary = Color.White,
         tertiaryContainer = ObsidianaTertiaryContainerLight,
         onTertiaryContainer = Color(0xFF124533),
@@ -248,15 +248,15 @@ fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (vari
         onErrorContainer = OnErrorContainerLight
     )
     AccentColorVariant.TERRACOTA_REFINADA -> lightColorScheme(
-        primary = TerracotaPrimary,
-        onPrimary = TerracotaOnPrimary,
+        primary = Color(0xFFA73D21),
+        onPrimary = Color.White,
         primaryContainer = TerracotaPrimaryContainerLight,
         onPrimaryContainer = TerracotaOnPrimaryContainerLight,
-        secondary = TerracotaSecondary,
+        secondary = Color(0xFF795538),
         onSecondary = Color.White,
         secondaryContainer = TerracotaSecondaryContainerLight,
         onSecondaryContainer = TerracotaOnSecondaryContainerLight,
-        tertiary = TerracotaTertiary,
+        tertiary = Color(0xFF145D46),
         onTertiary = Color.White,
         tertiaryContainer = TerracotaTertiaryContainerLight,
         onTertiaryContainer = Color(0xFF0E3D2C),
@@ -279,15 +279,15 @@ fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (vari
         onErrorContainer = OnErrorContainerLight
     )
     AccentColorVariant.PLATINO_COBALTO -> lightColorScheme(
-        primary = PlatinoPrimary,
-        onPrimary = PlatinoOnPrimary,
+        primary = Color(0xFF355CA6),
+        onPrimary = Color.White,
         primaryContainer = PlatinoPrimaryContainerLight,
         onPrimaryContainer = PlatinoOnPrimaryContainerLight,
-        secondary = PlatinoSecondary,
+        secondary = Color(0xFF52637F),
         onSecondary = Color.White,
         secondaryContainer = PlatinoSecondaryContainerLight,
         onSecondaryContainer = PlatinoOnSecondaryContainerLight,
-        tertiary = PlatinoTertiary,
+        tertiary = Color(0xFF145D46),
         onTertiary = Color.White,
         tertiaryContainer = PlatinoTertiaryContainerLight,
         onTertiaryContainer = Color(0xFF0B4932),
@@ -312,7 +312,7 @@ fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (vari
 }
 
 fun buildSemanticColors(variant: AccentColorVariant, darkTheme: Boolean): SemanticColors {
-    val availableColor = variant.tertiarySwatch
+    val availableColor = if (darkTheme) Color(0xFF8ED5B4) else Color(0xFF145D46)
     val availableContainer = when (variant) {
         AccentColorVariant.OBSIDIANA_AMBAR ->
             if (darkTheme) ObsidianaTertiaryContainerDark else ObsidianaTertiaryContainerLight

@@ -70,7 +70,7 @@ import androidx.compose.material.icons.rounded.Recycling
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewList
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.ExpressiveAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -722,14 +722,14 @@ fun CatalogHomeScreen(
                                 )
                                 Text(
                                     text = "Sugerencias del día",
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.headlineMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             uiState.dailySuggestions.forEach { suggestion ->
                                 val key = "suggestion_${suggestion.product.id}"
-                                val suggShape = RoundedCornerShape(16.dp)
-                                val suggImgShape = RoundedCornerShape(12.dp)
+                                val suggShape = RoundedCornerShape(24.dp)
+                                val suggImgShape = RoundedCornerShape(18.dp)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -745,7 +745,7 @@ fun CatalogHomeScreen(
                                         contentDescription = suggestion.product.name,
                                         mediaStorage = mediaStorage,
                                         modifier = Modifier
-                                            .size(56.dp)
+                                            .size(76.dp)
                                             .clip(suggImgShape)
                                             .optionalSharedImageElement(key, sharedTransitionScope, animatedVisibilityScope, suggImgShape)
                                     )
@@ -1388,7 +1388,7 @@ fun CatalogHomeScreen(
         }
 
         if (showAdImportDialog) {
-            AlertDialog(
+            ExpressiveAlertDialog(
                 onDismissRequest = { showAdImportDialog = false },
                 title = { Text("Importar anuncio") },
                 text = {
@@ -1426,10 +1426,12 @@ fun CatalogHomeScreen(
                         onClick = {
                             AdFormatCodec.parse(adImportText)
                                 .onSuccess { parsed ->
-                                    showAdImportDialog = false
-                                    adImportText = ""
-                                    adImportError = null
-                                    onImportAdProduct(parsed)
+                                    close {
+                                        showAdImportDialog = false
+                                        adImportText = ""
+                                        adImportError = null
+                                        onImportAdProduct(parsed)
+                                    }
                                 }
                                 .onFailure { err ->
                                     adImportError = err.message ?: "Formato de anuncio inválido."
@@ -1439,7 +1441,7 @@ fun CatalogHomeScreen(
                     ) { Text("Cargar en editor") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showAdImportDialog = false }) { Text("Cancelar") }
+                    TextButton(onClick = { close { showAdImportDialog = false } }) { Text("Cancelar") }
                 }
             )
         }

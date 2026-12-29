@@ -31,12 +31,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import com.example.ui.components.rememberExpressiveSheetClose
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,7 @@ fun ZipImportSheet(
     if (state is ZipModalState.Hidden) return
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val closeSheet = rememberExpressiveSheetClose(sheetState)
     var selectedMode by remember { mutableStateOf(ZipImportMode.MERGE) }
     var confirmReplaceStep by remember { mutableStateOf(false) }
 
@@ -72,7 +75,7 @@ fun ZipImportSheet(
         },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
     ) {
         Column(
             modifier = Modifier
@@ -122,7 +125,7 @@ fun ZipImportSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Resumen de importación",
-                                style = MaterialTheme.typography.headlineSmall
+                                style = MaterialTheme.typography.headlineMedium
                             )
                             Text(
                                 text = summary.sourceName,
@@ -223,7 +226,7 @@ fun ZipImportSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
-                            onClick = onDismiss,
+                            onClick = { closeSheet(onDismiss) },
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) { Text("Cancelar") }
 
@@ -317,7 +320,7 @@ fun ZipImportSheet(
                         }
                     }
                     Button(
-                        onClick = onDismiss,
+                        onClick = { closeSheet(onDismiss) },
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) { Text("Listo") }
                 }
@@ -340,7 +343,7 @@ fun ZipImportSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
-                        onClick = onDismiss,
+                        onClick = { closeSheet(onDismiss) },
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) { Text("Listo") }
                 }
@@ -356,7 +359,7 @@ fun ZipImportSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     TextButton(
-                        onClick = onDismiss,
+                        onClick = { closeSheet(onDismiss) },
                         modifier = Modifier.align(Alignment.End)
                     ) { Text("Cerrar") }
                 }

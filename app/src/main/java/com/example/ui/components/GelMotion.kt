@@ -1,5 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import android.graphics.BlurMaskFilter
 import android.graphics.LinearGradient
 import android.graphics.Shader
@@ -100,6 +111,7 @@ object GelMotion {
 /**
  * Elastic sliding segmented selector (Compose equivalent of segmented-slider.js).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> SegmentedSlider(
     options: List<T>,
@@ -110,77 +122,45 @@ fun <T> SegmentedSlider(
     testTagPrefix: String = "segment"
 ) {
     val haptics = LocalHapticFeedback.current
-    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
-    val glass = LocalGlassSettings.current
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .liquidGlass(shape = CircleShape, borderWidth = 1.dp)
-            .padding(4.dp)
+    if (options.isEmpty()) return
+    Row(
+        modifier = modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val count = options.size.coerceAtLeast(1)
-        val segmentWidth = maxWidth / count
-        val indicatorOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = if (glass.reduceMotion) tween(0) else GelMotion.bouncy(),
-            label = "segmented_offset"
-        )
-
-        Box(
-            modifier = Modifier
-                .offset(x = indicatorOffset)
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .clip(CircleShape)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.secondary
-                        )
-                    )
+        options.forEachIndexed { index, option ->
+            val checked = option == selected
+            val shapes = when {
+                options.size == 1 || index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            ToggleButton(
+                checked = checked,
+                onCheckedChange = {
+                    if (!checked) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(option)
+                    }
+                },
+                shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp),
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    checkedContainerColor = MaterialTheme.colorScheme.primary,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .semantics { role = Role.RadioButton }
+                    .testTag("${testTagPrefix}_$index")
+            ) {
+                Text(
+                    text = labelProvider(option),
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3
                 )
-        )
-
-        Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-            options.forEachIndexed { index, option ->
-                val isSelected = index == selectedIndex
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(180),
-                    label = "segment_text_color"
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .testTag("${testTagPrefix}_$index")
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            if (!isSelected) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(option)
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = labelProvider(option),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = textColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-                }
             }
         }
     }
@@ -204,7 +184,7 @@ fun <T> CustomSelectDropdown(
     val haptics = LocalHapticFeedback.current
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = GelMotion.snappy(),
+        animationSpec = if (LocalGlassSettings.current.reduceMotion) tween(0) else GelMotion.snappy(),
         label = "chevron_rotation"
     )
 
@@ -212,7 +192,7 @@ fun <T> CustomSelectDropdown(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .heightIn(min = 56.dp)
                 .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 1.dp)
                 .testTag(testTag)
                 .clickable {
@@ -225,7 +205,7 @@ fun <T> CustomSelectDropdown(
         ) {
             Box(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (selected != null) "$label: ${optionLabel(selected)}" else placeholder,
+                    text = if (selected != null) "$label: ${optionLabel(selected)}" else "$label: $placeholder",
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = if (selected != null) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurfaceVariant,

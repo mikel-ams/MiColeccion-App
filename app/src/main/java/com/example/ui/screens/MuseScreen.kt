@@ -70,7 +70,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import com.example.ui.components.rememberExpressiveSheetClose
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -81,6 +83,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -459,9 +462,13 @@ fun MuseScreen(
     }
 
     if (uiState.isPreviewVisible) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val closeSheet = rememberExpressiveSheetClose(sheetState)
         ModalBottomSheet(
+            sheetState = sheetState,
             onDismissRequest = { viewModel.setMusePreviewVisible(false, products) },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -471,7 +478,7 @@ fun MuseScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Vista previa unificada de Zips", style = MaterialTheme.typography.headlineSmall)
+                Text("Vista previa unificada de Zips", style = MaterialTheme.typography.headlineMedium)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(18.dp),
@@ -485,8 +492,10 @@ fun MuseScreen(
                 }
                 Button(
                     onClick = {
-                        viewModel.setMusePreviewVisible(false, products)
-                        viewModel.generateMuseZip(products, shareImmediately = true, saveToDownloads = false)
+                        closeSheet {
+                            viewModel.setMusePreviewVisible(false, products)
+                            viewModel.generateMuseZip(products, shareImmediately = true, saveToDownloads = false)
+                        }
                     },
                     shape = CircleShape,
                     modifier = Modifier

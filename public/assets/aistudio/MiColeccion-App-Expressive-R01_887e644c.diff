@@ -1,0 +1,1899 @@
+diff --git a/app/src/main/java/com/example/MainActivity.kt b/app/src/main/java/com/example/MainActivity.kt
+index c11ddd3..db66ced 100644
+--- a/app/src/main/java/com/example/MainActivity.kt
++++ b/app/src/main/java/com/example/MainActivity.kt
+@@ -1,5 +1,8 @@
+ package com.example
+ 
++import com.example.ui.components.ExpressiveTransitions
++import com.example.ui.components.ExpressiveNavIcon
++import androidx.compose.ui.res.painterResource
+ import android.content.Intent
+ import android.net.Uri
+ import android.os.Bundle
+@@ -65,7 +68,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
+ import androidx.compose.material.icons.rounded.People
+ import androidx.compose.material.icons.rounded.Settings
+ import androidx.compose.material.icons.rounded.Storefront
+-import androidx.compose.material3.AlertDialog
++import com.example.ui.components.ExpressiveAlertDialog
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.DrawerValue
+ import androidx.compose.material3.FloatingActionButtonDefaults
+@@ -155,12 +158,14 @@ private enum class MainTab(
+     val label: String,
+     val selectedIcon: ImageVector,
+     val unselectedIcon: ImageVector,
+-    val testTag: String
++    val testTag: String,
++    val navDrawable: Int,
++    val iconRotation: Float
+ ) {
+-    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog"),
+-    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse"),
+-    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients"),
+-    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
++    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog", R.drawable.nav_library_big, 8f),
++    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse", R.drawable.nav_file_archive, -8f),
++    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients", R.drawable.nav_users, 0f),
++    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings", R.drawable.nav_settings, 24f)
+ }
+ 
+ private sealed interface SubRoute {
+@@ -633,8 +638,8 @@ private fun MiColeccionRoot(
+                                             onClick = { activeTab = tab },
+                                             icon = {
+                                                 Icon(
+-                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+-                                                    contentDescription = tab.label
++                                                    painter = painterResource(tab.navDrawable),
++                                                    contentDescription = null
+                                                 )
+                                             },
+                                             label = { Text(tab.label) },
+@@ -655,17 +660,12 @@ private fun MiColeccionRoot(
+                                     AnimatedContent(
+                                         targetState = Pair(subRoute, activeTab),
+                                         transitionSpec = {
+-                                            val isNewProductShared = openedEditorFromFab && (
+-                                                targetState.first == SubRoute.Editor ||
+-                                                    initialState.first == SubRoute.Editor
+-                                                )
+-                                            if (isNewProductShared && !reduceMotion) {
+-                                                // Smooth crossfade lets the FAB color dissolve cleanly into the neutral modal surface
+-                                                fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
+-                                                    fadeOut(tween(180, easing = FastOutSlowInEasing)) using SizeTransform(clip = false)
+-                                            } else {
+-                                                fadeIn(tween(240)) togetherWith fadeOut(tween(180))
+-                                            }
++                                            val shared = initialState.first != SubRoute.None || targetState.first != SubRoute.None
++                                            val forward = if (initialState.second != targetState.second) {
++                                                targetState.second.ordinal > initialState.second.ordinal
++                                            } else targetState.first != SubRoute.None
++                                            ExpressiveTransitions.window(reduceMotion, forward, shared)
++                                                .using(SizeTransform(clip = false))
+                                         },
+                                         label = "main_nav_transition",
+                                         modifier = Modifier.fillMaxSize()
+@@ -733,7 +733,10 @@ private fun MiColeccionRoot(
+                                                     onOpenDrawer = { scope.launch { drawerState.open() } },
+                                                     onBack = {
+                                                         subRoute = currentSub.returnProductId?.let { SubRoute.Detail(it) } ?: SubRoute.None
+-                                                    }
++                                                    },
++                                                    sharedTransitionScope = this@SharedTransitionLayout,
++                                                    animatedVisibilityScope = this@AnimatedContent,
++                                                    sharedProductId = currentSub.returnProductId
+                                                 )
+                                             }
+ 
+@@ -893,14 +896,12 @@ private fun MiColeccionRoot(
+                     // FloatingBottomNavBar rendered as a sibling ABOVE hazeSource so Haze blurs the FULL scene underneath
+                     androidx.compose.animation.AnimatedVisibility(
+                         visible = !useRail && subRoute is SubRoute.None && !isImeVisible && !isAnySearchOpen,
+-                        enter = slideInVertically { it } + fadeIn(tween(180)),
+-                        exit = slideOutVertically { it } + fadeOut(tween(140)),
++                        enter = if (com.example.ui.theme.LocalGlassSettings.current.reduceMotion) androidx.compose.animation.EnterTransition.None else slideInVertically(GelMotion.snappy()) { it } + fadeIn(tween(180)),
++                        exit = if (com.example.ui.theme.LocalGlassSettings.current.reduceMotion) androidx.compose.animation.ExitTransition.None else slideOutVertically { it } + fadeOut(tween(140)),
+                         modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                     ) {
+                         val reduceMotion = com.example.ui.theme.LocalGlassSettings.current.reduceMotion
+-                        val iconSecondarySelected = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.56f)
+-                        val iconSecondaryUnselected = MaterialTheme.colorScheme.primary
+-                        val navItems = remember(reduceMotion, iconSecondarySelected, iconSecondaryUnselected) {
++                        val navItems = remember(reduceMotion) {
+                             MainTab.entries.map { tab ->
+                                 FloatingNavItem(
+                                     value = tab,
+@@ -909,41 +910,14 @@ private fun MiColeccionRoot(
+                                     unselectedIcon = tab.unselectedIcon,
+                                     testTag = tab.testTag,
+                                     iconContent = { isSelected, tint ->
+-                                        val secondaryTint = if (isSelected) {
+-                                            iconSecondarySelected
+-                                        } else {
+-                                            iconSecondaryUnselected
+-                                        }
+-                                        when (tab) {
+-                                            MainTab.CATALOG -> AnimatedCatalogNavIcon(
+-                                                selected = isSelected,
+-                                                tint = tint,
+-                                                secondaryTint = secondaryTint,
+-                                                reduceMotion = reduceMotion,
+-                                                modifier = Modifier.size(23.dp)
+-                                            )
+-                                            MainTab.MUSE -> AnimatedZipsNavIcon(
+-                                                selected = isSelected,
+-                                                tint = tint,
+-                                                secondaryTint = secondaryTint,
+-                                                reduceMotion = reduceMotion,
+-                                                modifier = Modifier.size(23.dp)
+-                                            )
+-                                            MainTab.CLIENTS -> AnimatedClientsNavIcon(
+-                                                selected = isSelected,
+-                                                tint = tint,
+-                                                secondaryTint = secondaryTint,
+-                                                reduceMotion = reduceMotion,
+-                                                modifier = Modifier.size(23.dp)
+-                                            )
+-                                            MainTab.SETTINGS -> AnimatedSettingsNavIcon(
+-                                                selected = isSelected,
+-                                                tint = tint,
+-                                                secondaryTint = secondaryTint,
+-                                                reduceMotion = reduceMotion,
+-                                                modifier = Modifier.size(23.dp)
+-                                            )
+-                                        }
++                                        ExpressiveNavIcon(
++                                            drawable = tab.navDrawable,
++                                            selected = isSelected,
++                                            tint = tint,
++                                            reduceMotion = reduceMotion,
++                                            rotation = tab.iconRotation,
++                                            modifier = Modifier.size(24.dp)
++                                        )
+                                     }
+                                 )
+                             }
+@@ -965,7 +939,7 @@ private fun MiColeccionRoot(
+             )
+ 
+             pendingFolderSyncUri?.let { folderUri ->
+-                AlertDialog(
++                ExpressiveAlertDialog(
+                     onDismissRequest = { pendingFolderSyncUri = null },
+                     title = { Text("Sincronizar carpeta") },
+                     text = {
+@@ -975,22 +949,22 @@ private fun MiColeccionRoot(
+                     },
+                     confirmButton = {
+                         Button(
+-                            onClick = {
++                            onClick = { close {
+                                 pendingFolderSyncUri = null
+                                 zipMuseVm.syncFromWorkspaceFolder(folderUri, ZipImportMode.MERGE)
+-                            }
++                            } }
+                         ) { Text("Fusionar") }
+                     },
+                     dismissButton = {
+                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                             TextButton(
+-                                onClick = { pendingFolderSyncUri = null }
++                                onClick = { close { pendingFolderSyncUri = null } }
+                             ) { Text("Cancelar") }
+                             TextButton(
+-                                onClick = {
++                                onClick = { close {
+                                     pendingFolderSyncUri = null
+                                     zipMuseVm.syncFromWorkspaceFolder(folderUri, ZipImportMode.REPLACE)
+-                                }
++                                } }
+                             ) { Text("Reemplazar", color = MaterialTheme.colorScheme.error) }
+                         }
+                     }
+diff --git a/app/src/main/java/com/example/ui/components/CatalogCards.kt b/app/src/main/java/com/example/ui/components/CatalogCards.kt
+index 3b8b527..4a83e91 100644
+--- a/app/src/main/java/com/example/ui/components/CatalogCards.kt
++++ b/app/src/main/java/com/example/ui/components/CatalogCards.kt
+@@ -413,8 +413,8 @@ fun CatalogGridCard(
+     sharedTransitionScope: SharedTransitionScope? = null,
+     animatedVisibilityScope: AnimatedVisibilityScope? = null
+ ) {
+-    val shape = RoundedCornerShape(22.dp)
+-    val imgShape = RoundedCornerShape(16.dp)
++    val shape = RoundedCornerShape(28.dp)
++    val imgShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 10.dp, bottomEnd = 10.dp)
+     val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
+     val providerChips = remember(product.providerPrices, product.providerIds, providers) {
+         resolveProviderChips(product, providers)
+@@ -478,9 +478,9 @@ fun CatalogGridCard(
+                 product.currency,
+                 prefixFrom = product.hasMultiplePrices
+             ),
+-            style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
++            style = PriceMonoLarge.copy(fontWeight = FontWeight.Bold),
+             color = MaterialTheme.colorScheme.primary,
+-            maxLines = 1
++            maxLines = 2
+         )
+         // 2. Título
+         Text(
+diff --git a/app/src/main/java/com/example/ui/components/ExpressiveAlertDialog.kt b/app/src/main/java/com/example/ui/components/ExpressiveAlertDialog.kt
+new file mode 100644
+index 0000000..9b9aca4
+--- /dev/null
++++ b/app/src/main/java/com/example/ui/components/ExpressiveAlertDialog.kt
+@@ -0,0 +1,69 @@
++package com.example.ui.components
++
++import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.AlertDialog
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.unit.dp
++import com.example.ui.theme.LocalGlassSettings
++import kotlinx.coroutines.launch
++
++class ExpressiveAlertActions internal constructor(private val dismiss: (() -> Unit) -> Unit) {
++    fun close(action: () -> Unit) = dismiss(action)
++}
++
++/** Keep the dialog mounted until its exit finishes; execute the original action exactly once. */
++@Composable
++fun ExpressiveAlertDialog(
++    onDismissRequest: () -> Unit,
++    title: @Composable () -> Unit,
++    text: @Composable () -> Unit,
++    confirmButton: @Composable ExpressiveAlertActions.() -> Unit,
++    dismissButton: (@Composable ExpressiveAlertActions.() -> Unit)? = null
++) {
++    val reduceMotion = LocalGlassSettings.current.reduceMotion
++    val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
++    var closing by remember { mutableStateOf(false) }
++    val scope = rememberCoroutineScope()
++    LaunchedEffect(reduceMotion) {
++        if (!closing) {
++            if (reduceMotion) progress.snapTo(1f) else progress.animateTo(1f, GelMotion.snappy())
++        }
++    }
++    val actions = ExpressiveAlertActions { action ->
++        if (!closing) {
++            if (reduceMotion) action() else {
++                closing = true
++                scope.launch {
++                    progress.animateTo(0f, tween(160))
++                    action()
++                    progress.snapTo(1f)
++                    closing = false
++                }
++            }
++        }
++    }
++    AlertDialog(
++        onDismissRequest = { actions.close(onDismissRequest) },
++        title = title,
++        text = text,
++        confirmButton = { actions.confirmButton() },
++        dismissButton = { dismissButton?.invoke(actions) },
++        shape = RoundedCornerShape(32.dp),
++        modifier = Modifier.graphicsLayer {
++            val fraction = if (reduceMotion) 1f else progress.value
++            alpha = fraction.coerceIn(0f, 1f)
++            scaleX = 0.90f + 0.10f * fraction
++            scaleY = scaleX
++        }
++    )
++}
+diff --git a/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt b/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt
+new file mode 100644
+index 0000000..9730b87
+--- /dev/null
++++ b/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt
+@@ -0,0 +1,47 @@
++package com.example.ui.components
++
++import androidx.annotation.DrawableRes
++import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.tween
++import androidx.compose.material3.Icon
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.res.painterResource
++
++@Composable
++fun ExpressiveNavIcon(
++    @DrawableRes drawable: Int,
++    selected: Boolean,
++    tint: Color,
++    reduceMotion: Boolean,
++    modifier: Modifier = Modifier,
++    rotation: Float = 0f
++) {
++    val scale = remember { Animatable(1f) }
++    val turn = remember { Animatable(0f) }
++    LaunchedEffect(selected, reduceMotion) {
++        scale.snapTo(1f)
++        turn.snapTo(0f)
++        if (selected && !reduceMotion) {
++            scale.animateTo(0.84f, tween(70))
++            turn.snapTo(-rotation)
++            scale.animateTo(1.12f, GelMotion.snappy())
++            turn.animateTo(0f, GelMotion.snappy())
++            scale.animateTo(1f, GelMotion.bouncy())
++        }
++    }
++    Icon(
++        painter = painterResource(drawable),
++        contentDescription = null,
++        tint = tint,
++        modifier = modifier.graphicsLayer {
++            scaleX = scale.value
++            scaleY = scale.value
++            rotationZ = turn.value
++        }
++    )
++}
+diff --git a/app/src/main/java/com/example/ui/components/ExpressiveSheetClose.kt b/app/src/main/java/com/example/ui/components/ExpressiveSheetClose.kt
+new file mode 100644
+index 0000000..4b54417
+--- /dev/null
++++ b/app/src/main/java/com/example/ui/components/ExpressiveSheetClose.kt
+@@ -0,0 +1,38 @@
++package com.example.ui.components
++
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.SheetState
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import com.example.ui.theme.LocalGlassSettings
++import kotlinx.coroutines.launch
++
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++fun rememberExpressiveSheetClose(sheetState: SheetState): (() -> Unit) -> Unit {
++    val scope = rememberCoroutineScope()
++    val reducedMotion = LocalGlassSettings.current.reduceMotion
++    var closing by remember(sheetState) { mutableStateOf(false) }
++    return { action ->
++        if (!closing) {
++            closing = true
++            if (reducedMotion) {
++                action()
++                closing = false
++            } else {
++                scope.launch {
++                    try {
++                        sheetState.hide()
++                        if (!sheetState.isVisible) action()
++                    } finally {
++                        closing = false
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/ui/components/ExpressiveTransitions.kt b/app/src/main/java/com/example/ui/components/ExpressiveTransitions.kt
+new file mode 100644
+index 0000000..9a88365
+--- /dev/null
++++ b/app/src/main/java/com/example/ui/components/ExpressiveTransitions.kt
+@@ -0,0 +1,36 @@
++package com.example.ui.components
++
++import androidx.compose.animation.ContentTransform
++import androidx.compose.animation.EnterTransition
++import androidx.compose.animation.ExitTransition
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.scaleIn
++import androidx.compose.animation.scaleOut
++import androidx.compose.animation.slideInHorizontally
++import androidx.compose.animation.slideOutHorizontally
++import androidx.compose.animation.slideInVertically
++import androidx.compose.animation.slideOutVertically
++import androidx.compose.animation.togetherWith
++
++object ExpressiveTransitions {
++    fun window(reduced: Boolean, forward: Boolean, shared: Boolean = false): ContentTransform {
++        if (reduced) return EnterTransition.None togetherWith ExitTransition.None
++        val direction = if (forward) 1 else -1
++        val enter = fadeIn(tween(250)) + (if (shared) EnterTransition.None else
++            slideInHorizontally(GelMotion.snappy()) { direction * it / 14 } + scaleIn(tween(230), 0.98f))
++        val exit = fadeOut(tween(180)) + (if (shared) ExitTransition.None else
++            slideOutHorizontally(tween(180)) { -direction * it / 20 } + scaleOut(tween(180), 0.99f))
++        return enter togetherWith exit
++    }
++
++    fun sheet(reduced: Boolean, opening: Boolean): ContentTransform {
++        if (reduced) return EnterTransition.None togetherWith ExitTransition.None
++        return if (opening) {
++            (fadeIn(tween(220)) + slideInVertically(GelMotion.snappy()) { it / 20 }) togetherWith fadeOut(tween(140))
++        } else {
++            fadeIn(tween(180)) togetherWith (fadeOut(tween(170)) + slideOutVertically(tween(180)) { it / 20 })
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt b/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
+index 2f1359e..dda5cb6 100644
+--- a/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
++++ b/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
+@@ -1,11 +1,16 @@
+ package com.example.ui.components
+ 
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.selection.selectableGroup
++import androidx.compose.foundation.interaction.collectIsPressedAsState
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.animation.animateColorAsState
+ import androidx.compose.animation.core.animateDpAsState
+ import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+-import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -77,23 +82,24 @@ fun <T> FloatingBottomNavBar(
+     val colorScheme = MaterialTheme.colorScheme
+     val selectedIndex = items.indexOfFirst { it.value == selected }.coerceAtLeast(0)
+ 
+-    // Opposite contrast surface strictly for the floating bottom navigation bar:
+-    // Light theme -> dark frosted bar (#1E1E1E / #2B2B2B); Dark theme -> light frosted bar (#FFF8F0 / #FFFFFF)
+-    val navSurfaceBase = if (glass.isDark) Color(0xFFFFF8F0) else Color(0xFF1F1F1F)
+-    val navSurfaceSolid = if (glass.isDark) Color(0xFFFFFFFF) else Color(0xFF2B2B2B)
+-    val navContentUnselected = if (glass.isDark) Color(0xFF2B2B2B) else Color(0xFFFFF8F0)
++    // Approved medium floating bar: tonal glass in the active theme.
++    val navSurfaceBase = colorScheme.surfaceContainerHigh
++    val navSurfaceSolid = colorScheme.surfaceContainerHigh
++    val navContentUnselected = colorScheme.onSurface
+ 
+     val crystalTint = navSurfaceBase.copy(
+-        alpha = if (glass.isDark) 0.88f else 0.86f
++        alpha = if (glass.isDark) 0.69f else 0.70f
+     )
+     val saturationFilter = remember { FrostedBlurTokens.gentleSaturationFilter() }
+-    val hazeStyle = remember(crystalTint, navSurfaceBase, glass.isDark, saturationFilter) {
++    val contrastFilter = remember { FrostedBlurTokens.navBackdropContrastFilter() }
++    val hazeStyle = remember(crystalTint, navSurfaceBase, glass.isDark, saturationFilter, contrastFilter) {
+         HazeBlurStyle {
+             blurEnabled(true)
+             blurRadius(FrostedBlurTokens.NavPillBlurRadius)
+             backgroundColor(navSurfaceBase)
+             colorEffects(
+                 listOf(
++                    HazeColorEffect.colorFilter(contrastFilter),
+                     HazeColorEffect.colorFilter(saturationFilter),
+                     HazeColorEffect.tint(crystalTint)
+                 )
+@@ -128,12 +134,12 @@ fun <T> FloatingBottomNavBar(
+         Modifier
+             .clip(CircleShape)
+             .background(navSurfaceSolid, CircleShape)
+-            .border(1.dp, if (glass.isDark) Color(0xFFE0D7CD) else Color(0xFF3E3E3E), CircleShape)
++            .border(1.dp, colorScheme.outlineVariant, CircleShape)
+     } else {
+         Modifier
+             .clip(CircleShape)
+             .background(navSurfaceBase.copy(alpha = 0.94f), CircleShape)
+-            .border(1.dp, if (glass.isDark) Color(0xFFE0D7CD) else Color(0xFF3E3E3E), CircleShape)
++            .border(1.dp, colorScheme.outlineVariant, CircleShape)
+             .glassTopHighlight(shape = CircleShape, strokeWidth = 1.15.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
+     }
+ 
+@@ -185,7 +191,8 @@ fun <T> FloatingBottomNavBar(
+             Row(
+                 modifier = Modifier
+                     .fillMaxWidth()
+-                    .fillMaxHeight(),
++                    .fillMaxHeight()
++                    .selectableGroup(),
+                 verticalAlignment = Alignment.CenterVertically
+             ) {
+                 items.forEachIndexed { index, item ->
+@@ -193,38 +200,48 @@ fun <T> FloatingBottomNavBar(
+                     val tint by animateColorAsState(
+                         targetValue = if (isSelected) colorScheme.onPrimary
+                         else navContentUnselected.copy(alpha = 0.90f),
+-                        animationSpec = tween(180),
++                        animationSpec = tween(if (glass.reduceMotion) 0 else 180),
+                         label = "floating_nav_tint"
+                     )
++                    val interaction = remember { MutableInteractionSource() }
++                    val pressed by interaction.collectIsPressedAsState()
++                    val pressScale by animateFloatAsState(
++                        targetValue = if (pressed && !glass.reduceMotion) 0.85f else 1f,
++                        animationSpec = if (glass.reduceMotion) tween(0) else GelMotion.bouncy(),
++                        label = "nav_press"
++                    )
+                     Column(
+                         modifier = Modifier
+                             .weight(1f)
+                             .fillMaxHeight()
+                             .clip(CircleShape)
+                             .testTag(item.testTag)
+-                            .clickable(
+-                                interactionSource = remember { MutableInteractionSource() },
+-                                indication = null
+-                            ) {
+-                                if (!isSelected) {
++                            .selectable(
++                                selected = isSelected,
++                                role = Role.Tab,
++                                interactionSource = interaction,
++                                indication = null,
++                                onClick = {
+                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+-                                    onSelect(item.value)
++                                    if (!isSelected) onSelect(item.value)
+                                 }
+-                            },
++                            ),
+                         horizontalAlignment = Alignment.CenterHorizontally,
+                         verticalArrangement = Arrangement.Center
+                     ) {
++                        Box(Modifier.graphicsLayer { scaleX = pressScale; scaleY = pressScale }) {
+                         val customIcon = item.iconContent
+                         if (customIcon != null) {
+                             customIcon(isSelected, tint)
+                         } else {
+                             Icon(
+                                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+-                                contentDescription = item.label,
++                                contentDescription = null,
+                                 tint = tint,
+                                 modifier = Modifier.size(22.dp)
+                             )
+                         }
++                        }
+                         Text(
+                             text = item.label,
+                             style = MaterialTheme.typography.labelSmall.copy(
+diff --git a/app/src/main/java/com/example/ui/components/FrostedBlur.kt b/app/src/main/java/com/example/ui/components/FrostedBlur.kt
+index 3b06e33..2e5c7b0 100644
+--- a/app/src/main/java/com/example/ui/components/FrostedBlur.kt
++++ b/app/src/main/java/com/example/ui/components/FrostedBlur.kt
+@@ -43,10 +43,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
+  * navigation pill, and the modal drawer blur text and photos cleanly without halos.
+  */
+ object FrostedBlurTokens {
+-    val HeaderBlurRadius: Dp = 26.dp
+-    val HeaderFadeTail: Dp = 24.dp
+-    val BottomEdgeBlurRadius: Dp = 26.dp
+     val NavPillBlurRadius: Dp = 28.dp
++    val HeaderBlurRadius: Dp = NavPillBlurRadius / 2f
++    val HeaderFadeTail: Dp = 24.dp
++    val BottomEdgeBlurRadius: Dp = NavPillBlurRadius / 2f
+     val DrawerBlurRadius: Dp = 30.dp
+     val BottomFadeDistance: Dp = 96.dp
+ 
+@@ -61,6 +61,18 @@ object FrostedBlurTokens {
+     fun navPillTintAlpha(isDark: Boolean): Float = if (isDark) 0.72f else 0.76f
+     fun drawerTintAlpha(): Float = 0.88f
+ 
++    // Contrast around the mid-point, on the captured background only. Alpha is unchanged.
++    fun navBackdropContrastFilter(): ColorFilter {
++        val contrast = 1.18f
++        val offset = 128f * (1f - contrast)
++        return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
++            contrast, 0f, 0f, 0f, offset,
++            0f, contrast, 0f, 0f, offset,
++            0f, 0f, contrast, 0f, offset,
++            0f, 0f, 0f, 1f, 0f
++        )))
++    }
++
+     fun gentleSaturationFilter(): ColorFilter = ColorFilter.colorMatrix(
+         ColorMatrix().apply { setToSaturation(1.05f) }
+     )
+diff --git a/app/src/main/java/com/example/ui/components/GelMotion.kt b/app/src/main/java/com/example/ui/components/GelMotion.kt
+index fd1ba22..ff8c7dc 100644
+--- a/app/src/main/java/com/example/ui/components/GelMotion.kt
++++ b/app/src/main/java/com/example/ui/components/GelMotion.kt
+@@ -1,5 +1,16 @@
+ package com.example.ui.components
+ 
++import androidx.compose.material3.ButtonGroupDefaults
++import androidx.compose.material3.ToggleButton
++import androidx.compose.material3.ToggleButtonDefaults
++import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.selection.selectableGroup
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.role
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.style.TextAlign
+ import android.graphics.BlurMaskFilter
+ import android.graphics.LinearGradient
+ import android.graphics.Shader
+@@ -100,6 +111,7 @@ object GelMotion {
+ /**
+  * Elastic sliding segmented selector (Compose equivalent of segmented-slider.js).
+  */
++@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+ @Composable
+ fun <T> SegmentedSlider(
+     options: List<T>,
+@@ -110,77 +122,45 @@ fun <T> SegmentedSlider(
+     testTagPrefix: String = "segment"
+ ) {
+     val haptics = LocalHapticFeedback.current
+-    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+-    val glass = LocalGlassSettings.current
+-
+-    BoxWithConstraints(
+-        modifier = modifier
+-            .fillMaxWidth()
+-            .height(52.dp)
+-            .liquidGlass(shape = CircleShape, borderWidth = 1.dp)
+-            .padding(4.dp)
++    if (options.isEmpty()) return
++    Row(
++        modifier = modifier.fillMaxWidth().selectableGroup(),
++        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
++        verticalAlignment = Alignment.CenterVertically
+     ) {
+-        val count = options.size.coerceAtLeast(1)
+-        val segmentWidth = maxWidth / count
+-        val indicatorOffset by animateDpAsState(
+-            targetValue = segmentWidth * selectedIndex,
+-            animationSpec = if (glass.reduceMotion) tween(0) else GelMotion.bouncy(),
+-            label = "segmented_offset"
+-        )
+-
+-        Box(
+-            modifier = Modifier
+-                .offset(x = indicatorOffset)
+-                .width(segmentWidth)
+-                .fillMaxHeight()
+-                .clip(CircleShape)
+-                .background(
+-                    Brush.horizontalGradient(
+-                        listOf(
+-                            MaterialTheme.colorScheme.primary,
+-                            MaterialTheme.colorScheme.secondary
+-                        )
+-                    )
+-                )
+-        )
+-
+-        Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+-            options.forEachIndexed { index, option ->
+-                val isSelected = index == selectedIndex
+-                val textColor by animateColorAsState(
+-                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
+-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+-                    animationSpec = tween(180),
+-                    label = "segment_text_color"
++        options.forEachIndexed { index, option ->
++            val checked = option == selected
++            val shapes = when {
++                options.size == 1 || index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
++                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
++                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
++            }
++            ToggleButton(
++                checked = checked,
++                onCheckedChange = {
++                    if (!checked) {
++                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
++                        onSelect(option)
++                    }
++                },
++                shapes = shapes,
++                contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp),
++                colors = ToggleButtonDefaults.colors(
++                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
++                    contentColor = MaterialTheme.colorScheme.onSurface,
++                    checkedContainerColor = MaterialTheme.colorScheme.primary,
++                    checkedContentColor = MaterialTheme.colorScheme.onPrimary
++                ),
++                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
++                    .semantics { role = Role.RadioButton }
++                    .testTag("${testTagPrefix}_$index")
++            ) {
++                Text(
++                    text = labelProvider(option),
++                    style = MaterialTheme.typography.labelLarge,
++                    textAlign = TextAlign.Center,
++                    maxLines = 3
+                 )
+-                Box(
+-                    modifier = Modifier
+-                        .weight(1f)
+-                        .fillMaxHeight()
+-                        .clip(CircleShape)
+-                        .testTag("${testTagPrefix}_$index")
+-                        .clickable(
+-                            interactionSource = remember { MutableInteractionSource() },
+-                            indication = null
+-                        ) {
+-                            if (!isSelected) {
+-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+-                                onSelect(option)
+-                            }
+-                        },
+-                    contentAlignment = Alignment.Center
+-                ) {
+-                    Text(
+-                        text = labelProvider(option),
+-                        style = MaterialTheme.typography.labelLarge.copy(
+-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+-                        ),
+-                        color = textColor,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                        modifier = Modifier.padding(horizontal = 6.dp)
+-                    )
+-                }
+             }
+         }
+     }
+@@ -204,7 +184,7 @@ fun <T> CustomSelectDropdown(
+     val haptics = LocalHapticFeedback.current
+     val chevronRotation by animateFloatAsState(
+         targetValue = if (expanded) 180f else 0f,
+-        animationSpec = GelMotion.snappy(),
++        animationSpec = if (LocalGlassSettings.current.reduceMotion) tween(0) else GelMotion.snappy(),
+         label = "chevron_rotation"
+     )
+ 
+@@ -212,7 +192,7 @@ fun <T> CustomSelectDropdown(
+         Row(
+             modifier = Modifier
+                 .fillMaxWidth()
+-                .height(56.dp)
++                .heightIn(min = 56.dp)
+                 .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 1.dp)
+                 .testTag(testTag)
+                 .clickable {
+@@ -225,7 +205,7 @@ fun <T> CustomSelectDropdown(
+         ) {
+             Box(modifier = Modifier.weight(1f)) {
+                 Text(
+-                    text = if (selected != null) "$label: ${optionLabel(selected)}" else placeholder,
++                    text = if (selected != null) "$label: ${optionLabel(selected)}" else "$label: $placeholder",
+                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                     color = if (selected != null) MaterialTheme.colorScheme.onSurface
+                     else MaterialTheme.colorScheme.onSurfaceVariant,
+diff --git a/app/src/main/java/com/example/ui/components/ImageEditorSheet.kt b/app/src/main/java/com/example/ui/components/ImageEditorSheet.kt
+index e5d8873..f2fe233 100644
+--- a/app/src/main/java/com/example/ui/components/ImageEditorSheet.kt
++++ b/app/src/main/java/com/example/ui/components/ImageEditorSheet.kt
+@@ -35,6 +35,7 @@ import androidx.compose.material3.Slider
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.rememberModalBottomSheetState
++import kotlinx.coroutines.launch
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.LaunchedEffect
+@@ -75,6 +76,7 @@ fun ImageEditorSheet(
+     onApply: (File) -> Unit
+ ) {
+     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
++    val closeSheet = rememberExpressiveSheetClose(sheetState)
+     var rotationDegrees by remember(relativePath) { mutableIntStateOf(0) }
+     var paddingMode by remember(relativePath) { mutableStateOf(SquarePaddingMode.NONE) }
+     var webpQuality by remember(relativePath) { mutableIntStateOf(84) }
+@@ -137,7 +139,7 @@ fun ImageEditorSheet(
+     ModalBottomSheet(
+         onDismissRequest = onDismiss,
+         sheetState = sheetState,
+-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
++        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+     ) {
+         Column(
+             modifier = Modifier
+@@ -154,11 +156,11 @@ fun ImageEditorSheet(
+             ) {
+                 Text(
+                     text = "Editor WebP",
+-                    style = MaterialTheme.typography.titleLarge,
++                    style = MaterialTheme.typography.headlineMedium,
+                     fontWeight = FontWeight.SemiBold
+                 )
+                 IconButton(
+-                    onClick = onDismiss,
++                    onClick = { closeSheet(onDismiss) },
+                     modifier = Modifier.testTag("image_editor_close_button")
+                 ) {
+                     Icon(Icons.Rounded.Close, contentDescription = "Cerrar editor")
+@@ -308,7 +310,7 @@ fun ImageEditorSheet(
+                 horizontalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+                 OutlinedButton(
+-                    onClick = onDismiss,
++                    onClick = { closeSheet(onDismiss) },
+                     modifier = Modifier
+                         .weight(1f)
+                         .heightIn(min = 48.dp)
+@@ -320,8 +322,10 @@ fun ImageEditorSheet(
+                     enabled = !isRendering && preview?.tempFile?.exists() == true,
+                     onClick = {
+                         val temp = preview?.tempFile ?: return@Button
+-                        applied = true
+-                        onApply(temp)
++                        closeSheet {
++                            applied = true
++                            onApply(temp)
++                        }
+                     },
+                     modifier = Modifier
+                         .weight(1f)
+diff --git a/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt b/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
+index b1a41d1..c8466ec 100644
+--- a/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
+@@ -70,7 +70,7 @@ import androidx.compose.material.icons.rounded.Recycling
+ import androidx.compose.material.icons.rounded.Search
+ import androidx.compose.material.icons.rounded.ViewAgenda
+ import androidx.compose.material.icons.rounded.ViewList
+-import androidx.compose.material3.AlertDialog
++import com.example.ui.components.ExpressiveAlertDialog
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.CircularProgressIndicator
+ import androidx.compose.material3.DropdownMenu
+@@ -722,14 +722,14 @@ fun CatalogHomeScreen(
+                                 )
+                                 Text(
+                                     text = "Sugerencias del día",
+-                                    style = MaterialTheme.typography.titleLarge,
++                                    style = MaterialTheme.typography.headlineMedium,
+                                     color = MaterialTheme.colorScheme.onSurface
+                                 )
+                             }
+                             uiState.dailySuggestions.forEach { suggestion ->
+                                 val key = "suggestion_${suggestion.product.id}"
+-                                val suggShape = RoundedCornerShape(16.dp)
+-                                val suggImgShape = RoundedCornerShape(12.dp)
++                                val suggShape = RoundedCornerShape(24.dp)
++                                val suggImgShape = RoundedCornerShape(18.dp)
+                                 Row(
+                                     modifier = Modifier
+                                         .fillMaxWidth()
+@@ -745,7 +745,7 @@ fun CatalogHomeScreen(
+                                         contentDescription = suggestion.product.name,
+                                         mediaStorage = mediaStorage,
+                                         modifier = Modifier
+-                                            .size(56.dp)
++                                            .size(76.dp)
+                                             .clip(suggImgShape)
+                                             .optionalSharedImageElement(key, sharedTransitionScope, animatedVisibilityScope, suggImgShape)
+                                     )
+@@ -1388,7 +1388,7 @@ fun CatalogHomeScreen(
+         }
+ 
+         if (showAdImportDialog) {
+-            AlertDialog(
++            ExpressiveAlertDialog(
+                 onDismissRequest = { showAdImportDialog = false },
+                 title = { Text("Importar anuncio") },
+                 text = {
+@@ -1426,10 +1426,12 @@ fun CatalogHomeScreen(
+                         onClick = {
+                             AdFormatCodec.parse(adImportText)
+                                 .onSuccess { parsed ->
+-                                    showAdImportDialog = false
+-                                    adImportText = ""
+-                                    adImportError = null
+-                                    onImportAdProduct(parsed)
++                                    close {
++                                        showAdImportDialog = false
++                                        adImportText = ""
++                                        adImportError = null
++                                        onImportAdProduct(parsed)
++                                    }
+                                 }
+                                 .onFailure { err ->
+                                     adImportError = err.message ?: "Formato de anuncio inválido."
+@@ -1439,7 +1441,7 @@ fun CatalogHomeScreen(
+                     ) { Text("Cargar en editor") }
+                 },
+                 dismissButton = {
+-                    TextButton(onClick = { showAdImportDialog = false }) { Text("Cancelar") }
++                    TextButton(onClick = { close { showAdImportDialog = false } }) { Text("Cancelar") }
+                 }
+             )
+         }
+diff --git a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+index ec053c3..a8878fb 100644
+--- a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+@@ -1,5 +1,6 @@
+ package com.example.ui.screens
+ 
++import com.example.ui.components.ExpressiveTransitions
+ import android.app.Activity
+ import android.content.ActivityNotFoundException
+ import android.content.ClipData
+@@ -96,7 +97,7 @@ import androidx.compose.material.icons.rounded.TrendingUp
+ import androidx.compose.material.icons.rounded.ViewAgenda
+ import androidx.compose.material.icons.rounded.ViewHeadline
+ import androidx.compose.material.icons.rounded.WarningAmber
+-import androidx.compose.material3.AlertDialog
++import com.example.ui.components.ExpressiveAlertDialog
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.ButtonGroupDefaults
+ import androidx.compose.material3.CircularProgressIndicator
+@@ -382,13 +383,10 @@ fun ClientsScreen(
+             AnimatedContent(
+                 targetState = activeModal,
+                 transitionSpec = {
+-                    if (reduceMotion) {
+-                        fadeIn(tween(90)) togetherWith fadeOut(tween(90))
+-                    } else {
+-                        // Smooth crossfade lets source pill/FAB color blend cleanly into neutral modal surface
+-                        fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
+-                            fadeOut(tween(180, easing = FastOutSlowInEasing)) using SizeTransform(clip = false)
+-                    }
++                    ExpressiveTransitions.sheet(
++                        reduced = reduceMotion,
++                        opening = targetState !is ClientsModalState.None
++                    ).using(SizeTransform(clip = false))
+                 },
+                 label = "clients_shared_modal_transition"
+             ) { modalState ->
+@@ -1508,7 +1506,7 @@ fun ClientsScreen(
+     }
+ 
+     paymentTarget?.let { target ->
+-        AlertDialog(
++        ExpressiveAlertDialog(
+             onDismissRequest = { if (!uiState.isUpdatingPayment) paymentTarget = null },
+             title = { Text("Registrar pago") },
+             text = {
+@@ -1519,7 +1517,7 @@ fun ClientsScreen(
+                         color = MaterialTheme.colorScheme.onSurface
+                     )
+                     Text(
+-                        text = "Se verificará la columna A y solo se actualizará la columna D (Fecha de inicio) en la fila ${target.sheetRowNumber}. La fórmula de la columna E permanecerá intacta.",
++                        text = "Fecha actual: ${target.startDateRaw}. Solo se actualizará la fecha de inicio en Google Sheets; se conservará la fórmula de vencimiento y los demás datos.",
+                         style = MaterialTheme.typography.bodySmall,
+                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                     )
+@@ -1530,7 +1528,7 @@ fun ClientsScreen(
+                             paymentDateError = null
+                         },
+                         label = { Text("Nueva fecha de inicio (DD/MM/YYYY)") },
+-                        placeholder = { Text("27/12/2026") },
++                        placeholder = { Text(SubscriptionDateParser.formatDdMmYyyy(uiState.today)) },
+                         singleLine = true,
+                         isError = paymentDateError != null,
+                         modifier = Modifier
+@@ -1554,8 +1552,10 @@ fun ClientsScreen(
+                             paymentDateError = "Usa una fecha válida DD/MM/YYYY."
+                         } else {
+                             val clean = paymentDateDraft.trim()
+-                            paymentTarget = null
+-                            viewModel.registerPayment(context, target, clean)
++                            close {
++                                paymentTarget = null
++                                viewModel.registerPayment(context, target, clean)
++                            }
+                         }
+                     },
+                     modifier = Modifier.testTag("confirm_register_payment_button")
+@@ -1566,7 +1566,7 @@ fun ClientsScreen(
+             dismissButton = {
+                 TextButton(
+                     enabled = !uiState.isUpdatingPayment,
+-                    onClick = { paymentTarget = null }
++                    onClick = { close { paymentTarget = null } }
+                 ) {
+                     Text("Cancelar")
+                 }
+@@ -2831,7 +2831,7 @@ private fun ServiceCostsDialog(
+         costs.sortedBy { it.serviceName.lowercase(Locale.ROOT) }
+     }
+ 
+-    AlertDialog(
++    ExpressiveAlertDialog(
+         onDismissRequest = onDismiss,
+         title = {
+             Text(
+@@ -3115,7 +3115,7 @@ private fun ServiceCostsDialog(
+         },
+         confirmButton = {
+             TextButton(
+-                onClick = onDismiss,
++                onClick = { close(onDismiss) },
+                 modifier = Modifier.testTag("service_costs_close_button")
+             ) {
+                 Text("Cerrar")
+diff --git a/app/src/main/java/com/example/ui/screens/ExportImageScreen.kt b/app/src/main/java/com/example/ui/screens/ExportImageScreen.kt
+index d682406..e67070f 100644
+--- a/app/src/main/java/com/example/ui/screens/ExportImageScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ExportImageScreen.kt
+@@ -1,5 +1,9 @@
+ package com.example.ui.screens
+ 
++import androidx.compose.animation.AnimatedVisibilityScope
++import androidx.compose.animation.ExperimentalSharedTransitionApi
++import androidx.compose.animation.SharedTransitionScope
++import com.example.ui.components.optionalSharedCardBounds
+ import android.content.Intent
+ import android.widget.Toast
+ import androidx.compose.foundation.background
+@@ -95,7 +99,7 @@ import com.example.ui.viewmodel.ExportAndSettingsViewModel
+ import com.example.ui.viewmodel.ExportEditorState
+ import kotlinx.coroutines.launch
+ 
+-@OptIn(ExperimentalLayoutApi::class)
++@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
+ @Composable
+ fun ExportImageScreen(
+     products: List<Product>,
+@@ -103,7 +107,10 @@ fun ExportImageScreen(
+     viewModel: ExportAndSettingsViewModel,
+     mediaStorage: MediaStorageManager,
+     onOpenDrawer: () -> Unit,
+-    onBack: (() -> Unit)? = null
++    onBack: (() -> Unit)? = null,
++    sharedTransitionScope: SharedTransitionScope? = null,
++    animatedVisibilityScope: AnimatedVisibilityScope? = null,
++    sharedProductId: String? = null
+ ) {
+     if (onBack != null) {
+         androidx.activity.compose.BackHandler(onBack = onBack)
+@@ -125,7 +132,7 @@ fun ExportImageScreen(
+     val selectedOption = selectedProduct?.options?.firstOrNull { it.id == exportState.selectedOptionId }
+         ?: selectedProduct?.options?.firstOrNull()
+ 
+-    Box(modifier = Modifier.fillMaxSize()) {
++    Box(modifier = if (sharedProductId != null) Modifier.fillMaxSize().optionalSharedCardBounds("export_$sharedProductId", sharedTransitionScope, animatedVisibilityScope, RoundedCornerShape(28.dp)) else Modifier.fillMaxSize()) {
+         Box(modifier = Modifier.fillMaxSize().hazeSource(headerHazeState)) {
+         if (selectedProduct == null) {
+             Column(
+@@ -281,7 +288,7 @@ fun ExportImageScreen(
+                     .padding(14.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+-                Text("Formato de anuncio", style = MaterialTheme.typography.titleMedium)
++                Text("Formato de anuncio", style = MaterialTheme.typography.headlineSmall)
+                 SegmentedSlider(
+                     options = AdCardFormat.entries,
+                     selected = exportState.format,
+@@ -295,7 +302,7 @@ fun ExportImageScreen(
+                     onSelect = viewModel::setAdFormat
+                 )
+ 
+-                Text("Estilo visual", style = MaterialTheme.typography.titleMedium)
++                Text("Estilo visual", style = MaterialTheme.typography.headlineSmall)
+                 SegmentedSlider(
+                     options = AdCardTheme.entries,
+                     selected = exportState.cardTheme,
+diff --git a/app/src/main/java/com/example/ui/screens/MuseScreen.kt b/app/src/main/java/com/example/ui/screens/MuseScreen.kt
+index 7a59c09..85eb02c 100644
+--- a/app/src/main/java/com/example/ui/screens/MuseScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/MuseScreen.kt
+@@ -70,7 +70,9 @@ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.LinearWavyProgressIndicator
+ import androidx.compose.material3.MaterialShapes
+ import androidx.compose.material3.MaterialTheme
++import com.example.ui.components.rememberExpressiveSheetClose
+ import androidx.compose.material3.ModalBottomSheet
++import androidx.compose.material3.rememberModalBottomSheetState
+ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.OutlinedTextField
+ import androidx.compose.material3.Surface
+@@ -81,6 +83,7 @@ import androidx.compose.material3.toShape
+ import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.role
+ import androidx.compose.ui.semantics.semantics
++import kotlinx.coroutines.launch
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableIntStateOf
+@@ -459,9 +462,13 @@ fun MuseScreen(
+     }
+ 
+     if (uiState.isPreviewVisible) {
++        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
++        val closeSheet = rememberExpressiveSheetClose(sheetState)
+         ModalBottomSheet(
++            sheetState = sheetState,
+             onDismissRequest = { viewModel.setMusePreviewVisible(false, products) },
+-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
++            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
++            shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+         ) {
+             Column(
+                 modifier = Modifier
+@@ -471,7 +478,7 @@ fun MuseScreen(
+                     .padding(bottom = 28.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+-                Text("Vista previa unificada de Zips", style = MaterialTheme.typography.headlineSmall)
++                Text("Vista previa unificada de Zips", style = MaterialTheme.typography.headlineMedium)
+                 Surface(
+                     color = MaterialTheme.colorScheme.surfaceContainer,
+                     shape = RoundedCornerShape(18.dp),
+@@ -485,8 +492,10 @@ fun MuseScreen(
+                 }
+                 Button(
+                     onClick = {
+-                        viewModel.setMusePreviewVisible(false, products)
+-                        viewModel.generateMuseZip(products, shareImmediately = true, saveToDownloads = false)
++                        closeSheet {
++                            viewModel.setMusePreviewVisible(false, products)
++                            viewModel.generateMuseZip(products, shareImmediately = true, saveToDownloads = false)
++                        }
+                     },
+                     shape = CircleShape,
+                     modifier = Modifier
+diff --git a/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt b/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
+index 73a4d18..2e434ba 100644
+--- a/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
+@@ -1,5 +1,6 @@
+ package com.example.ui.screens
+ 
++import androidx.compose.foundation.layout.heightIn
+ import androidx.activity.compose.BackHandler
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.PickVisualMediaRequest
+@@ -65,7 +66,7 @@ import androidx.compose.material.icons.rounded.Inventory2
+ import androidx.compose.material.icons.rounded.Save
+ import androidx.compose.material.icons.rounded.Star
+ import androidx.compose.material.icons.rounded.Tune
+-import androidx.compose.material3.AlertDialog
++import com.example.ui.components.ExpressiveAlertDialog
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.ButtonDefaults
+ import androidx.compose.material3.CircularProgressIndicator
+@@ -295,7 +296,8 @@ fun ProductDetailScreen(
+                     onClick = onExportImage,
+                     modifier = Modifier
+                         .weight(1f)
+-                        .height(50.dp)
++                        .heightIn(min = 50.dp)
++                        .optionalSharedCardBounds("export_${product.id}", sharedTransitionScope, animatedVisibilityScope, CircleShape)
+                         .testTag("detail_export_button")
+                 ) {
+                     Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+@@ -459,7 +461,7 @@ fun ProductDetailScreen(
+                     }
+                 },
+                 actions = {
+-                    IconButton(onClick = onEdit, modifier = Modifier.testTag("detail_edit_button")) {
++                    IconButton(onClick = onEdit, modifier = Modifier.optionalSharedCardBounds("edit_${product.id}", sharedTransitionScope, animatedVisibilityScope, CircleShape).testTag("detail_edit_button")) {
+                         Icon(
+                             Icons.Rounded.Edit,
+                             contentDescription = "Editar producto",
+@@ -484,21 +486,21 @@ fun ProductDetailScreen(
+     }
+ 
+     if (confirmDelete) {
+-        AlertDialog(
++        ExpressiveAlertDialog(
+             onDismissRequest = { confirmDelete = false },
+             title = { Text("Eliminar producto") },
+             text = { Text("¿Deseas eliminar \"${product.name}\" de tu catálogo local?") },
+             confirmButton = {
+                 TextButton(
+-                    onClick = {
++                    onClick = { close {
+                         confirmDelete = false
+                         onDelete()
+-                    },
++                    } },
+                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                 ) { Text("Eliminar") }
+             },
+             dismissButton = {
+-                TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") }
++                TextButton(onClick = { close { confirmDelete = false } }) { Text("Cancelar") }
+             }
+         )
+     }
+@@ -579,6 +581,8 @@ fun ProductEditorScreen(
+                 clipInOverlayDuringTransition = OverlayClip(modalShape)
+             )
+         }
++    } else if (uiState.isEditingExisting) {
++        Modifier.optionalSharedCardBounds("edit_${uiState.productId}", sharedTransitionScope, animatedVisibilityScope, modalShape)
+     } else {
+         Modifier
+     }
+@@ -727,7 +731,7 @@ fun ProductEditorScreen(
+                     horizontalArrangement = Arrangement.SpaceBetween,
+                     verticalAlignment = Alignment.CenterVertically
+                 ) {
+-                    Text("Imágenes (WebP)", style = MaterialTheme.typography.titleMedium)
++                    Text("Imágenes y datos", style = MaterialTheme.typography.headlineSmall)
+                     TextButton(
+                         onClick = viewModel::detectColorNow,
+                         enabled = !uiState.isAiBusy && uiState.imagePaths.isNotEmpty()
+@@ -969,7 +973,7 @@ fun ProductEditorScreen(
+             )
+ 
+             // Commercial modality (mandatory business rules!)
+-            Text("Modalidad comercial", style = MaterialTheme.typography.titleMedium)
++            Text("Modalidad comercial", style = MaterialTheme.typography.headlineSmall)
+             SegmentedSlider(
+                 options = CommercialModality.entries,
+                 selected = uiState.modality,
+@@ -1143,7 +1147,7 @@ fun ProductEditorScreen(
+                     horizontalArrangement = Arrangement.SpaceBetween,
+                     verticalAlignment = Alignment.CenterVertically
+                 ) {
+-                    Text("Etiquetas editables", style = MaterialTheme.typography.titleMedium)
++                    Text("Etiquetas editables", style = MaterialTheme.typography.headlineSmall)
+                     TextButton(
+                         enabled = !uiState.isAiBusy,
+                         onClick = { viewModel.suggestTagsWithAi(allCatalogTags) },
+diff --git a/app/src/main/java/com/example/ui/screens/ServiciosModals.kt b/app/src/main/java/com/example/ui/screens/ServiciosModals.kt
+index 12957b5..3f3d5f1 100644
+--- a/app/src/main/java/com/example/ui/screens/ServiciosModals.kt
++++ b/app/src/main/java/com/example/ui/screens/ServiciosModals.kt
+@@ -188,8 +188,8 @@ internal fun StatusClientsModalOverlay(
+                 .widthIn(max = 560.dp)
+                 .heightIn(min = 280.dp, max = 640.dp)
+                 .then(cardModifier)
+-                .clip(RoundedCornerShape(28.dp))
+-                .liquidGlass(shape = RoundedCornerShape(28.dp))
++                .clip(RoundedCornerShape(32.dp))
++                .liquidGlass(shape = RoundedCornerShape(32.dp))
+                 .clickable(
+                     interactionSource = remember { MutableInteractionSource() },
+                     indication = null,
+@@ -565,8 +565,8 @@ internal fun NewClientModalOverlay(
+                 .widthIn(max = 520.dp)
+                 .heightIn(max = 720.dp)
+                 .then(cardModifier)
+-                .clip(RoundedCornerShape(28.dp))
+-                .liquidGlass(shape = RoundedCornerShape(28.dp))
++                .clip(RoundedCornerShape(32.dp))
++                .liquidGlass(shape = RoundedCornerShape(32.dp))
+                 .clickable(
+                     interactionSource = remember { MutableInteractionSource() },
+                     indication = null,
+diff --git a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+index 7990214..1910785 100644
+--- a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+@@ -1,6 +1,19 @@
+ package com.example.ui.screens
+ 
+ import android.Manifest
++import androidx.activity.compose.BackHandler
++import androidx.compose.animation.AnimatedContent
++import androidx.compose.animation.ExperimentalSharedTransitionApi
++import androidx.compose.animation.SharedTransitionLayout
++import androidx.compose.animation.SizeTransform
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.material.icons.automirrored.rounded.ArrowBack
++import androidx.compose.material.icons.rounded.ChevronRight
++import androidx.compose.material.icons.rounded.Palette
++import androidx.compose.runtime.saveable.rememberSaveable
++import com.example.ui.components.ExpressiveTransitions
++import com.example.ui.components.optionalSharedCardBounds
++import com.example.ui.theme.LocalGlassSettings
+ import android.app.Activity
+ import android.content.pm.PackageManager
+ import android.os.Build
+@@ -128,6 +141,7 @@ import dev.chrisbanes.haze.rememberHazeState
+ import kotlinx.coroutines.flow.collectLatest
+ import kotlinx.coroutines.launch
+ 
++@OptIn(ExperimentalSharedTransitionApi::class)
+ @Composable
+ fun SettingsAndGeminiScreen(
+     prefs: AppPreferences,
+@@ -237,24 +251,85 @@ fun SettingsAndGeminiScreen(
+         settingsViewModel.refreshDiagnostics()
+     }
+ 
+-    val scrollState = rememberScrollState()
+-    val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
+-    ReportBottomBlurVisibility(screenKey = "SETTINGS", visibility = bottomBlurVisibility)
++    // Each configuration area has its own destination; forms remain owned by this screen.
++    var activeSection by rememberSaveable { mutableStateOf<String?>(null) }
++    val reduceMotion = LocalGlassSettings.current.reduceMotion
++    val sections = listOf(
++        Triple("appearance", "Apariencia y accesibilidad", Icons.Rounded.Palette),
++        Triple("folder", "Carpeta de trabajo", Icons.Rounded.FolderOpen),
++        Triple("backup", "Datos y respaldo ZIP", Icons.Rounded.FolderZip),
++        Triple("gemini", "Gemini IA y bóveda biométrica", Icons.Rounded.AutoAwesome),
++        Triple("groups", "Grupos y subgrupos", Icons.Rounded.Groups),
++        Triple("providers", "Proveedores", Icons.Rounded.Storefront),
++        Triple("services", "Gestión y Suscripciones", Icons.Rounded.People),
++        Triple("diagnostics", "Diagnóstico local", Icons.Rounded.Memory)
++    )
++    BackHandler(enabled = activeSection != null) { activeSection = null }
+ 
+     Box(modifier = Modifier.fillMaxSize()) {
+-        Column(
+-            modifier = Modifier
+-                .fillMaxSize()
+-                .hazeSource(headerHazeState)
+-                .verticalScroll(scrollState)
+-                .padding(horizontal = 16.dp)
+-                .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
+-            verticalArrangement = Arrangement.spacedBy(14.dp)
+-        ) {
++        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
++            AnimatedContent(
++                targetState = activeSection,
++                transitionSpec = {
++                    ExpressiveTransitions.window(reduceMotion, targetState != null, shared = true)
++                        .using(SizeTransform(clip = false))
++                },
++                label = "settings_shared_sections"
++            ) { section ->
++                val scrollState = rememberScrollState()
++                val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
++                if (section == activeSection) ReportBottomBlurVisibility("SETTINGS", bottomBlurVisibility)
++                Column(
++                    modifier = Modifier.fillMaxSize()
++                        .hazeSource(headerHazeState)
++                        .verticalScroll(scrollState)
++                        .padding(horizontal = 16.dp)
++                        .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
++                    verticalArrangement = Arrangement.spacedBy(14.dp)
++                ) {
++                    if (section == null) {
++                        sections.forEachIndexed { index, (id, title, icon) ->
++                            if (index in listOf(0, 1, 3, 7)) {
++                                Text(
++                                    when (index) {
++                                        0 -> "Personalización"
++                                        1 -> "Colección"
++                                        3 -> "Servicios y organización"
++                                        else -> "Mantenimiento"
++                                    },
++                                    style = MaterialTheme.typography.titleMedium,
++                                    color = MaterialTheme.colorScheme.primary
++                                )
++                            }
++                            val shape = RoundedCornerShape(24.dp)
++                            Surface(
++                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
++                                shape = shape,
++                                onClick = { activeSection = id },
++                                modifier = Modifier.fillMaxWidth()
++                                    .optionalSharedCardBounds("settings_$id", this@SharedTransitionLayout, this@AnimatedContent, shape)
++                            ) {
++                                Row(
++                                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(14.dp),
++                                    verticalAlignment = Alignment.CenterVertically,
++                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
++                                ) {
++                                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
++                                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
++                                            modifier = Modifier.padding(12.dp).size(24.dp))
++                                    }
++                                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
++                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
++                                }
++                            }
++                        }
++                    }
++                    if (section == "appearance") {
+             // Appearance
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_appearance", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+@@ -383,11 +458,13 @@ fun SettingsAndGeminiScreen(
+                     onCheckedChange = { scope.launch { settingsViewModel.setReduceTransparency(it) } }
+                 )
+             }
+-
++                    }
++                    if (section == "folder") {
+             // Linked phone folder (SAF OpenDocumentTree)
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_folder", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+@@ -466,11 +543,13 @@ fun SettingsAndGeminiScreen(
+                     }
+                 }
+             }
+-
++                    }
++                    if (section == "backup") {
+             // Data & ZIP backup
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_backup", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+@@ -506,11 +585,13 @@ fun SettingsAndGeminiScreen(
+                     }
+                 }
+             }
+-
++                    }
++                    if (section == "gemini") {
+             // Gemini BYOK & Biometric Vault
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_gemini", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+@@ -681,11 +762,13 @@ fun SettingsAndGeminiScreen(
+                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                 }
+             }
+-
++                    }
++                    if (section == "groups") {
+             // Groups & subgroups management (collapsible parent cards with per-level ordering)
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_groups", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+@@ -868,11 +951,13 @@ fun SettingsAndGeminiScreen(
+                     }
+                 }
+             }
+-
++                    }
++                    if (section == "providers") {
+             // Providers management
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_providers", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+@@ -927,11 +1012,13 @@ fun SettingsAndGeminiScreen(
+                     }
+                 }
+             }
+-
++                    }
++                    if (section == "services") {
+             // Gestión y Suscripciones (Google Sheets API v4 OAuth + payment placeholders)
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_services", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+@@ -1275,11 +1362,13 @@ fun SettingsAndGeminiScreen(
+                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                 }
+             }
+-
++                    }
++                    if (section == "diagnostics") {
+             // Internal Diagnostics card (v1.13.3 parity)
+             Column(
+                 modifier = Modifier
+                     .fillMaxWidth()
++                    .optionalSharedCardBounds("settings_diagnostics", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+                     .liquidGlass(shape = RoundedCornerShape(22.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+@@ -1375,6 +1464,9 @@ fun SettingsAndGeminiScreen(
+                 diagnosticsMessage?.let { msg ->
+                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                 }
++            }
++                    }
++                }
+             }
+         }
+ 
+@@ -1385,10 +1477,11 @@ fun SettingsAndGeminiScreen(
+                 .onSizeChanged { headerHeightPx = it.height }
+         ) {
+             TopAppBar(
+-                title = { Text("Ajustes", style = MaterialTheme.typography.headlineMedium) },
++                title = { Text(sections.firstOrNull { it.first == activeSection }?.second ?: "Ajustes", style = MaterialTheme.typography.headlineMedium) },
+                 navigationIcon = {
+-                    IconButton(onClick = onOpenDrawer) {
+-                        Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
++                    IconButton(onClick = { if (activeSection != null) activeSection = null else onOpenDrawer() }) {
++                        if (activeSection == null) Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
++                        else Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver a Ajustes")
+                     }
+                 },
+                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+diff --git a/app/src/main/java/com/example/ui/screens/ZipImportSheet.kt b/app/src/main/java/com/example/ui/screens/ZipImportSheet.kt
+index 4abb894..a3579d0 100644
+--- a/app/src/main/java/com/example/ui/screens/ZipImportSheet.kt
++++ b/app/src/main/java/com/example/ui/screens/ZipImportSheet.kt
+@@ -31,12 +31,14 @@ import androidx.compose.material3.CircularProgressIndicator
+ import androidx.compose.material3.ExperimentalMaterial3Api
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
++import com.example.ui.components.rememberExpressiveSheetClose
+ import androidx.compose.material3.ModalBottomSheet
+ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
+ import androidx.compose.material3.rememberModalBottomSheetState
++import kotlinx.coroutines.launch
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -63,6 +65,7 @@ fun ZipImportSheet(
+     if (state is ZipModalState.Hidden) return
+ 
+     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
++    val closeSheet = rememberExpressiveSheetClose(sheetState)
+     var selectedMode by remember { mutableStateOf(ZipImportMode.MERGE) }
+     var confirmReplaceStep by remember { mutableStateOf(false) }
+ 
+@@ -72,7 +75,7 @@ fun ZipImportSheet(
+         },
+         sheetState = sheetState,
+         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
++        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+     ) {
+         Column(
+             modifier = Modifier
+@@ -122,7 +125,7 @@ fun ZipImportSheet(
+                         Column(modifier = Modifier.weight(1f)) {
+                             Text(
+                                 text = "Resumen de importación",
+-                                style = MaterialTheme.typography.headlineSmall
++                                style = MaterialTheme.typography.headlineMedium
+                             )
+                             Text(
+                                 text = summary.sourceName,
+@@ -223,7 +226,7 @@ fun ZipImportSheet(
+                         horizontalArrangement = Arrangement.spacedBy(10.dp)
+                     ) {
+                         OutlinedButton(
+-                            onClick = onDismiss,
++                            onClick = { closeSheet(onDismiss) },
+                             modifier = Modifier.weight(1f).height(48.dp)
+                         ) { Text("Cancelar") }
+ 
+@@ -317,7 +320,7 @@ fun ZipImportSheet(
+                         }
+                     }
+                     Button(
+-                        onClick = onDismiss,
++                        onClick = { closeSheet(onDismiss) },
+                         modifier = Modifier.fillMaxWidth().height(48.dp)
+                     ) { Text("Listo") }
+                 }
+@@ -340,7 +343,7 @@ fun ZipImportSheet(
+                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                     )
+                     Button(
+-                        onClick = onDismiss,
++                        onClick = { closeSheet(onDismiss) },
+                         modifier = Modifier.fillMaxWidth().height(48.dp)
+                     ) { Text("Listo") }
+                 }
+@@ -356,7 +359,7 @@ fun ZipImportSheet(
+                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                     )
+                     TextButton(
+-                        onClick = onDismiss,
++                        onClick = { closeSheet(onDismiss) },
+                         modifier = Modifier.align(Alignment.End)
+                     ) { Text("Cerrar") }
+                 }
+diff --git a/app/src/main/java/com/example/ui/theme/Theme.kt b/app/src/main/java/com/example/ui/theme/Theme.kt
+index ea2b4ba..21450d8 100644
+--- a/app/src/main/java/com/example/ui/theme/Theme.kt
++++ b/app/src/main/java/com/example/ui/theme/Theme.kt
+@@ -122,17 +122,17 @@ val LocalGlassSettings = staticCompositionLocalOf {
+ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
+     AccentColorVariant.OBSIDIANA_AMBAR -> darkColorScheme(
+         primary = ObsidianaPrimary,
+-        onPrimary = ObsidianaOnPrimary,
++        onPrimary = Color(0xFF141210),
+         primaryContainer = ObsidianaPrimaryContainerDark,
+         onPrimaryContainer = ObsidianaOnPrimaryContainerDark,
+         secondary = ObsidianaSecondary,
+         onSecondary = ObsidianaOnPrimary,
+         secondaryContainer = ObsidianaSecondaryContainerDark,
+         onSecondaryContainer = ObsidianaOnSecondaryContainerDark,
+-        tertiary = ObsidianaTertiary,
+-        onTertiary = Color.White,
++        tertiary = Color(0xFF8ED5B4),
++        onTertiary = Color(0xFF06261B),
+         tertiaryContainer = ObsidianaTertiaryContainerDark,
+-        onTertiaryContainer = ObsidianaTertiary,
++        onTertiaryContainer = Color(0xFF8ED5B4),
+         background = EditorialDarkBackgroundWarm,
+         onBackground = EditorialDarkText,
+         surface = EditorialDarkSurface,
+@@ -152,18 +152,18 @@ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (varia
+         onErrorContainer = OnErrorContainerDark
+     )
+     AccentColorVariant.TERRACOTA_REFINADA -> darkColorScheme(
+-        primary = TerracotaPrimary,
+-        onPrimary = TerracotaOnPrimary,
++        primary = Color(0xFFF2A18A),
++        onPrimary = Color(0xFF141210),
+         primaryContainer = TerracotaPrimaryContainerDark,
+         onPrimaryContainer = TerracotaOnPrimaryContainerDark,
+         secondary = TerracotaSecondary,
+         onSecondary = Color(0xFF281B0E),
+         secondaryContainer = TerracotaSecondaryContainerDark,
+         onSecondaryContainer = TerracotaOnSecondaryContainerDark,
+-        tertiary = TerracotaTertiary,
+-        onTertiary = Color.White,
++        tertiary = Color(0xFF8ED5B4),
++        onTertiary = Color(0xFF06261B),
+         tertiaryContainer = TerracotaTertiaryContainerDark,
+-        onTertiaryContainer = TerracotaTertiary,
++        onTertiaryContainer = Color(0xFF8ED5B4),
+         background = EditorialDarkBackgroundWarm,
+         onBackground = EditorialDarkText,
+         surface = EditorialDarkSurface,
+@@ -183,18 +183,18 @@ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (varia
+         onErrorContainer = OnErrorContainerDark
+     )
+     AccentColorVariant.PLATINO_COBALTO -> darkColorScheme(
+-        primary = PlatinoPrimary,
+-        onPrimary = PlatinoOnPrimary,
++        primary = Color(0xFF9DBBFF),
++        onPrimary = Color(0xFF141210),
+         primaryContainer = PlatinoPrimaryContainerDark,
+         onPrimaryContainer = PlatinoOnPrimaryContainerDark,
+         secondary = PlatinoSecondary,
+         onSecondary = Color(0xFF141821),
+         secondaryContainer = PlatinoSecondaryContainerDark,
+         onSecondaryContainer = PlatinoOnSecondaryContainerDark,
+-        tertiary = PlatinoTertiary,
++        tertiary = Color(0xFF8ED5B4),
+         onTertiary = Color(0xFF06261B),
+         tertiaryContainer = PlatinoTertiaryContainerDark,
+-        onTertiaryContainer = PlatinoTertiary,
++        onTertiaryContainer = Color(0xFF8ED5B4),
+         background = EditorialDarkBackgroundCool,
+         onBackground = EditorialDarkText,
+         surface = EditorialDarkSurface,
+@@ -217,15 +217,15 @@ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (varia
+ 
+ fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
+     AccentColorVariant.OBSIDIANA_AMBAR -> lightColorScheme(
+-        primary = ObsidianaPrimary,
+-        onPrimary = ObsidianaOnPrimary,
++        primary = Color(0xFF805600),
++        onPrimary = Color.White,
+         primaryContainer = ObsidianaPrimaryContainerLight,
+         onPrimaryContainer = ObsidianaOnPrimaryContainerLight,
+-        secondary = ObsidianaSecondary,
++        secondary = Color(0xFF795D2C),
+         onSecondary = Color.White,
+         secondaryContainer = ObsidianaSecondaryContainerLight,
+         onSecondaryContainer = ObsidianaOnSecondaryContainerLight,
+-        tertiary = ObsidianaTertiary,
++        tertiary = Color(0xFF145D46),
+         onTertiary = Color.White,
+         tertiaryContainer = ObsidianaTertiaryContainerLight,
+         onTertiaryContainer = Color(0xFF124533),
+@@ -248,15 +248,15 @@ fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (vari
+         onErrorContainer = OnErrorContainerLight
+     )
+     AccentColorVariant.TERRACOTA_REFINADA -> lightColorScheme(
+-        primary = TerracotaPrimary,
+-        onPrimary = TerracotaOnPrimary,
++        primary = Color(0xFFA73D21),
++        onPrimary = Color.White,
+         primaryContainer = TerracotaPrimaryContainerLight,
+         onPrimaryContainer = TerracotaOnPrimaryContainerLight,
+-        secondary = TerracotaSecondary,
++        secondary = Color(0xFF795538),
+         onSecondary = Color.White,
+         secondaryContainer = TerracotaSecondaryContainerLight,
+         onSecondaryContainer = TerracotaOnSecondaryContainerLight,
+-        tertiary = TerracotaTertiary,
++        tertiary = Color(0xFF145D46),
+         onTertiary = Color.White,
+         tertiaryContainer = TerracotaTertiaryContainerLight,
+         onTertiaryContainer = Color(0xFF0E3D2C),
+@@ -279,15 +279,15 @@ fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (vari
+         onErrorContainer = OnErrorContainerLight
+     )
+     AccentColorVariant.PLATINO_COBALTO -> lightColorScheme(
+-        primary = PlatinoPrimary,
+-        onPrimary = PlatinoOnPrimary,
++        primary = Color(0xFF355CA6),
++        onPrimary = Color.White,
+         primaryContainer = PlatinoPrimaryContainerLight,
+         onPrimaryContainer = PlatinoOnPrimaryContainerLight,
+-        secondary = PlatinoSecondary,
++        secondary = Color(0xFF52637F),
+         onSecondary = Color.White,
+         secondaryContainer = PlatinoSecondaryContainerLight,
+         onSecondaryContainer = PlatinoOnSecondaryContainerLight,
+-        tertiary = PlatinoTertiary,
++        tertiary = Color(0xFF145D46),
+         onTertiary = Color.White,
+         tertiaryContainer = PlatinoTertiaryContainerLight,
+         onTertiaryContainer = Color(0xFF0B4932),
+@@ -312,7 +312,7 @@ fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (vari
+ }
+ 
+ fun buildSemanticColors(variant: AccentColorVariant, darkTheme: Boolean): SemanticColors {
+-    val availableColor = variant.tertiarySwatch
++    val availableColor = if (darkTheme) Color(0xFF8ED5B4) else Color(0xFF145D46)
+     val availableContainer = when (variant) {
+         AccentColorVariant.OBSIDIANA_AMBAR ->
+             if (darkTheme) ObsidianaTertiaryContainerDark else ObsidianaTertiaryContainerLight
+diff --git a/app/src/main/java/com/example/ui/theme/Type.kt b/app/src/main/java/com/example/ui/theme/Type.kt
+index 52fe530..ea87e89 100644
+--- a/app/src/main/java/com/example/ui/theme/Type.kt
++++ b/app/src/main/java/com/example/ui/theme/Type.kt
+@@ -80,7 +80,7 @@ val AppTypography = Typography(
+     titleSmall = TextStyle(
+         fontFamily = InstrumentSansFontFamily,
+         fontWeight = FontWeight.SemiBold,
+-        fontSize = 13.5.sp,
++        fontSize = 14.sp,
+         lineHeight = 18.sp,
+         letterSpacing = 0.sp
+     ),
+@@ -94,7 +94,7 @@ val AppTypography = Typography(
+     bodyMedium = TextStyle(
+         fontFamily = InstrumentSansFontFamily,
+         fontWeight = FontWeight.Normal,
+-        fontSize = 13.5.sp,
++        fontSize = 14.sp,
+         lineHeight = 19.sp,
+         letterSpacing = 0.1.sp
+     ),
+@@ -115,14 +115,14 @@ val AppTypography = Typography(
+     labelMedium = TextStyle(
+         fontFamily = InstrumentSansFontFamily,
+         fontWeight = FontWeight.Medium,
+-        fontSize = 11.5.sp,
++        fontSize = 12.sp,
+         lineHeight = 15.sp,
+         letterSpacing = 0.2.sp
+     ),
+     labelSmall = TextStyle(
+         fontFamily = InstrumentSansFontFamily,
+         fontWeight = FontWeight.Medium,
+-        fontSize = 10.5.sp,
++        fontSize = 12.sp,
+         lineHeight = 14.sp,
+         letterSpacing = 0.25.sp
+     )
+diff --git a/app/src/main/res/drawable/nav_file_archive.xml b/app/src/main/res/drawable/nav_file_archive.xml
+new file mode 100644
+index 0000000..678d192
+--- /dev/null
++++ b/app/src/main/res/drawable/nav_file_archive.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Lucide icons (ISC/MIT); see third-party-licenses/Lucide.txt. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M13.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v11.5" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M14 2v5a1 1 0 0 0 1 1h5" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M8 12v-1" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M8 18v-2" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M8 7V6" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M6.0,20.0 a2.0,2.0 0 1,0 4.0,0 a2.0,2.0 0 1,0 -4.0,0 Z" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++</vector>
+diff --git a/app/src/main/res/drawable/nav_library_big.xml b/app/src/main/res/drawable/nav_library_big.xml
+new file mode 100644
+index 0000000..905e28a
+--- /dev/null
++++ b/app/src/main/res/drawable/nav_library_big.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Lucide icons (ISC/MIT); see third-party-licenses/Lucide.txt. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M4.0,3.0 H10.0 Q11.0,3.0 11.0,4.0 V20.0 Q11.0,21.0 10.0,21.0 H4.0 Q3.0,21.0 3.0,20.0 V4.0 Q3.0,3.0 4.0,3.0 Z" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M7 3v18" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++</vector>
+diff --git a/app/src/main/res/drawable/nav_settings.xml b/app/src/main/res/drawable/nav_settings.xml
+new file mode 100644
+index 0000000..79ea150
+--- /dev/null
++++ b/app/src/main/res/drawable/nav_settings.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Lucide icons (ISC/MIT); see third-party-licenses/Lucide.txt. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M9.0,12.0 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0 Z" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++</vector>
+diff --git a/app/src/main/res/drawable/nav_users.xml b/app/src/main/res/drawable/nav_users.xml
+new file mode 100644
+index 0000000..cee1b60
+--- /dev/null
++++ b/app/src/main/res/drawable/nav_users.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Lucide icons (ISC/MIT); see third-party-licenses/Lucide.txt. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M16 3.128a4 4 0 0 1 0 7.744" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M22 21v-2a4 4 0 0 0-3-3.87" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M5.0,7.0 a4.0,4.0 0 1,0 8.0,0 a4.0,4.0 0 1,0 -8.0,0 Z" android:fillColor="@android:color/transparent" android:strokeColor="@android:color/white" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
++</vector>
+diff --git a/third-party-licenses/Lucide.txt b/third-party-licenses/Lucide.txt
+new file mode 100644
+index 0000000..718bb3f
+--- /dev/null
++++ b/third-party-licenses/Lucide.txt
+@@ -0,0 +1,43 @@
++ISC License
++
++Copyright (c) 2026 Lucide Icons and Contributors
++
++Permission to use, copy, modify, and/or distribute this software for any
++purpose with or without fee is hereby granted, provided that the above
++copyright notice and this permission notice appear in all copies.
++
++THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
++ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
++OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++
++---
++
++The following Lucide icons are derived from the Feather project:
++
++airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
++
++The MIT License (MIT) (for the icons listed above)
++
++Copyright (c) 2013-present Cole Bemis
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.

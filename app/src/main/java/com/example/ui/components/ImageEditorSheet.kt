@@ -35,6 +35,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +76,7 @@ fun ImageEditorSheet(
     onApply: (File) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val closeSheet = rememberExpressiveSheetClose(sheetState)
     var rotationDegrees by remember(relativePath) { mutableIntStateOf(0) }
     var paddingMode by remember(relativePath) { mutableStateOf(SquarePaddingMode.NONE) }
     var webpQuality by remember(relativePath) { mutableIntStateOf(84) }
@@ -137,7 +139,7 @@ fun ImageEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
     ) {
         Column(
             modifier = Modifier
@@ -154,11 +156,11 @@ fun ImageEditorSheet(
             ) {
                 Text(
                     text = "Editor WebP",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = { closeSheet(onDismiss) },
                     modifier = Modifier.testTag("image_editor_close_button")
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Cerrar editor")
@@ -308,7 +310,7 @@ fun ImageEditorSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
-                    onClick = onDismiss,
+                    onClick = { closeSheet(onDismiss) },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -320,8 +322,10 @@ fun ImageEditorSheet(
                     enabled = !isRendering && preview?.tempFile?.exists() == true,
                     onClick = {
                         val temp = preview?.tempFile ?: return@Button
-                        applied = true
-                        onApply(temp)
+                        closeSheet {
+                            applied = true
+                            onApply(temp)
+                        }
                     },
                     modifier = Modifier
                         .weight(1f)
