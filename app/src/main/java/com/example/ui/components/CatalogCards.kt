@@ -51,6 +51,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.MediaStorageManager
 import com.example.domain.logic.PriceFormatter
+import com.example.domain.logic.ProviderPricingResolver
+import com.example.domain.logic.ResolvedProviderOffer
 import com.example.domain.model.AvailabilityStatus
 import com.example.domain.model.CatalogProvider
 import com.example.domain.model.Product
@@ -264,36 +266,24 @@ internal fun extractProductHighlights(product: Product): List<String> {
     return (optionFeatures + tags).distinctBy { it.lowercase() }
 }
 
-private fun resolveProviderChips(
+private fun resolveProviderOffers(
     product: Product,
     providers: List<CatalogProvider>
-): List<Pair<String, Double?>> {
-    val providerLookup = providers.associateBy { it.id }
-    val fromPrices = product.providerPrices.mapNotNull { pp ->
-        val resolvedName = pp.providerName.ifBlank {
-            providerLookup[pp.providerId]?.name.orEmpty()
-        }.trim()
-        if (resolvedName.isEmpty() && pp.price <= 0.0) null
-        else (resolvedName.ifBlank { "Proveedor" } to pp.price.takeIf { it > 0.0 })
-    }
-    if (fromPrices.isNotEmpty()) return fromPrices
-    return product.providerIds.mapNotNull { pid ->
-        val name = providerLookup[pid]?.name?.trim().orEmpty()
-        if (name.isEmpty()) null else (name to null)
-    }
-}
+): List<ResolvedProviderOffer> = ProviderPricingResolver.resolveOffers(product, providers)
 
 @Composable
 fun ProviderPriceChip(
     providerName: String,
     price: Double?,
     currency: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isCost: Boolean = false
 ) {
-    val label = if (price != null && price > 0.0) {
-        "$providerName · ${PriceFormatter.format(price, currency)}"
-    } else {
-        providerName
+    val label = when {
+        price != null && price > 0.0 && isCost -> "$providerName · Costo ${PriceFormatter.format(price, currency)}"
+        price != null && price > 0.0 -> "$providerName · ${PriceFormatter.format(price, currency)}"
+        isCost -> "$providerName · Sin costo"
+        else -> providerName
     }
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
@@ -320,6 +310,27 @@ fun ProviderPriceChip(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+fun ProviderCountChip(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f),
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        shape = CircleShape,
+        modifier = modifier
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -434,13 +445,14 @@ fun CatalogGridCard(
     providers: List<CatalogProvider> = emptyList(),
     sharedKey: String = "grid_${product.id}",
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    hideInternalCosts: Boolean = false
 ) {
     val shape = RoundedCornerShape(28.dp)
     val imgShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 10.dp, bottomEnd = 10.dp)
     val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
-    val providerChips = remember(product.providerPrices, product.providerIds, providers) {
-        resolveProviderChips(product, providers)
+    val providerOffers = remember(product.providerPrices, product.providerIds, product.primaryPrice, providers) {
+        resolveProviderOffers(product, providers)
     }
 
     Column(
@@ -537,18 +549,24 @@ fun CatalogGridCard(
             )
         }
         // 4. Proveedor chip con icono y precio
-        if (providerChips.isNotEmpty()) {
+        if (!hideInternalCosts && providerOffers.isNotEmpty()) {
             FlowRow(
                 modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                providerChips.take(2).forEach { (name, price) ->
+                providerOffers.take(2).forEach { offer ->
                     ProviderPriceChip(
-                        providerName = name,
-                        price = price,
-                        currency = product.currency
+                        providerName = offer.providerName,
+                        price = offer.costPrice,
+                        currency = product.currency,
+                        isCost = true
                     )
+                }
+                if (providerOffers.size > 2) {
+                    ProviderCountChip(text = "+${providerOffers.size - 2} prov.")
+                } else if (providerOffers.size > 1) {
+                    ProviderCountChip(text = "${providerOffers.size} prov.")
                 }
             }
         }
@@ -566,13 +584,14 @@ fun CatalogListRow(
     providers: List<CatalogProvider> = emptyList(),
     sharedKey: String = "list_${product.id}",
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    hideInternalCosts: Boolean = false
 ) {
     val rowShape = RoundedCornerShape(20.dp)
     val thumbShape = RoundedCornerShape(14.dp)
     val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
-    val providerChips = remember(product.providerPrices, product.providerIds, providers) {
-        resolveProviderChips(product, providers)
+    val providerOffers = remember(product.providerPrices, product.providerIds, product.primaryPrice, providers) {
+        resolveProviderOffers(product, providers)
     }
 
     Row(
@@ -644,19 +663,25 @@ fun CatalogListRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            // 4. Proveedor chip con icono y precio
-            if (providerChips.isNotEmpty()) {
+            // 4. Proveedor chip con icono, costo real y conteo
+            if (!hideInternalCosts && providerOffers.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    providerChips.take(2).forEach { (name, price) ->
+                    providerOffers.take(2).forEach { offer ->
                         ProviderPriceChip(
-                            providerName = name,
-                            price = price,
-                            currency = product.currency
+                            providerName = offer.providerName,
+                            price = offer.costPrice,
+                            currency = product.currency,
+                            isCost = true
                         )
+                    }
+                    if (providerOffers.size > 2) {
+                        ProviderCountChip(text = "+${providerOffers.size - 2} prov.")
+                    } else if (providerOffers.size > 1) {
+                        ProviderCountChip(text = "${providerOffers.size} prov.")
                     }
                 }
             }
@@ -674,14 +699,16 @@ fun CatalogCompactRow(
     providers: List<CatalogProvider> = emptyList(),
     sharedKey: String = "compact_${product.id}",
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    hideInternalCosts: Boolean = false
 ) {
     val compactShape = RoundedCornerShape(16.dp)
     val compactImgShape = RoundedCornerShape(10.dp)
     val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
-    val firstProvider = remember(product.providerPrices, product.providerIds, providers) {
-        resolveProviderChips(product, providers).firstOrNull()
+    val providerOffers = remember(product.providerPrices, product.providerIds, product.primaryPrice, providers) {
+        resolveProviderOffers(product, providers)
     }
+    val firstProvider = providerOffers.firstOrNull()
 
     Row(
         modifier = modifier
@@ -744,14 +771,25 @@ fun CatalogCompactRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            // 4. Proveedor chip con icono y precio
-            if (firstProvider != null) {
-                ProviderPriceChip(
-                    providerName = firstProvider.first,
-                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
-                    price = firstProvider.second,
-                    currency = product.currency
-                )
+            // 4. Proveedor chip con icono, costo real y conteo
+            if (!hideInternalCosts && firstProvider != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ProviderPriceChip(
+                        providerName = firstProvider.providerName,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                        price = firstProvider.costPrice,
+                        currency = product.currency,
+                        isCost = true
+                    )
+                    if (providerOffers.size > 1) {
+                        ProviderCountChip(text = "+${providerOffers.size - 1}")
+                    }
+                }
             }
         }
         AvailabilityBadge(status = product.availability, modifier = Modifier.optionalSharedPartBounds(sharedKey, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)

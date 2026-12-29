@@ -1,0 +1,138 @@
+--- a/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt
++++ b/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt
+@@ -33,7 +33,7 @@
+             "M8 18v-2",
+             "M6.0,20.0 a2.0,2.0 0 1,0 4.0,0 a2.0,2.0 0 1,0 -4.0,0 Z"
+         ),
+-        accentIndex = 5
++        accentIndex = 4
+     ),
+     R.drawable.nav_users to NavGlyph(
+         contours = listOf(
+@@ -68,7 +68,7 @@
+     val contours = remember(drawable) { glyph.contours.map(::MeasuredContour) }
+     val progress = remember { Animatable(1f) }
+     val fill by animateFloatAsState(
+-        targetValue = if (selected) 0.22f else 0f,
++        targetValue = if (selected) 0.42f else 0f,
+         animationSpec = tween(if (reduceMotion) 0 else 220),
+         label = "nav_accent_fill"
+     )
+@@ -80,7 +80,7 @@
+     LaunchedEffect(selected, tapTrigger, reduceMotion) {
+             // Repeat only on selection or an explicit tap of the selected tab.
+             progress.snapTo(0f)
+-            progress.animateTo(1f, tween(420, easing = LinearEasing))
++            progress.animateTo(1f, tween(800, easing = LinearEasing))
+         } else {
+             progress.snapTo(1f)
+ 
+@@ -105,7 +105,7 @@
+                 if (reveal >= 1f) {
+                     drawPath(contour.path, tint, style = stroke)
+                 } else {
+-                    drawPath(contour.path, tint, alpha = 0.70f, style = stroke)
++                    drawPath(contour.path, tint, alpha = 0.30f, style = stroke)
+                     if (reveal > 0f) {
+                         contour.segment.reset()
+                         if (contour.measure.getSegment(0f, contour.measure.length * reveal, contour.segment, true)) {
+--- a/app/src/main/java/com/example/data/local/PreferencesRepository.kt
++++ b/app/src/main/java/com/example/data/local/PreferencesRepository.kt
+@@ -50,4 +50,4 @@
+     val paymentCardNumber: String = "",
+     val paymentPhoneNumber: String = "",
+-    val clientsViewMode: ClientsViewMode = ClientsViewMode.CARDS,
++    val clientsViewMode: ClientsViewMode = ClientsViewMode.SUMMARY,
+     val clientsNotificationsEnabled: Boolean = true,
+@@ -101,3 +101,3 @@
+         val clientsViewMode = runCatching {
+-            ClientsViewMode.valueOf(prefs[Keys.CLIENTS_VIEW_MODE] ?: ClientsViewMode.CARDS.name)
+-        }.getOrDefault(ClientsViewMode.CARDS)
++            ClientsViewMode.valueOf(prefs[Keys.CLIENTS_VIEW_MODE] ?: ClientsViewMode.SUMMARY.name)
++        }.getOrDefault(ClientsViewMode.SUMMARY)
+--- a/app/src/main/java/com/example/ui/viewmodel/ClientsViewModel.kt
++++ b/app/src/main/java/com/example/ui/viewmodel/ClientsViewModel.kt
+@@ -60,1 +60,1 @@
+-    val viewMode: ClientsViewMode = ClientsViewMode.CARDS,
++    val viewMode: ClientsViewMode = ClientsViewMode.SUMMARY,
+--- a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+@@ -304,14 +304,2 @@
+-    val isInlineSearchVisible by remember(listState) {
+-        derivedStateOf {
+-            val info = listState.layoutInfo
+-            if (info.visibleItemsInfo.isEmpty()) {
+-                listState.firstVisibleItemIndex == 0
+-            } else {
+-                val item = info.visibleItemsInfo
+-                    .firstOrNull { it.key == "clients_inline_search_bar" }
+-                item != null && (item.offset + item.size) > 0
+-            }
+-        }
+-    }
+     val hasDataOrAccountEarly = uiState.isGoogleConnected || uiState.allEntries.isNotEmpty()
+-    val showSearchInHeader = hasDataOrAccountEarly && !isInlineSearchVisible
++    val showSearchInHeader = hasDataOrAccountEarly
+@@ -610,2 +598,2 @@
+-            // Inline pill search bar matching Catálogo style & scroll-to-header animation
+-            item(key = "clients_inline_search_bar") {
++            // Keep the inline fallback only when the header search is unavailable.
++            if (!showSearchInHeader && hasDataOrAccountEarly) item(key = "clients_inline_search_bar") {
+@@ -1707,5 +1695,6 @@
+-        ClientsViewMode.entries.forEachIndexed { index, mode ->
++        val modes = listOf(ClientsViewMode.SUMMARY, ClientsViewMode.CARDS, ClientsViewMode.COMPACT)
++        modes.forEachIndexed { index, mode ->
+             val selected = selectedMode == mode
+             val shapes = when (index) {
+                 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+-                ClientsViewMode.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
++                modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+--- a/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
++++ b/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
+@@ -1,2 +1,3 @@
+ package com.example.ui.components
+ 
++import androidx.compose.ui.text.rememberTextMeasurer
+@@ -139,12 +140,26 @@
+-    Box(
++    BoxWithConstraints(
+         modifier = modifier
+             .fillMaxWidth()
+             .windowInsetsPadding(WindowInsets.navigationBars)
+             .padding(horizontal = 12.dp, vertical = 12.dp),
+         contentAlignment = Alignment.Center
+     ) {
++        val density = LocalDensity.current
++        val measurer = rememberTextMeasurer()
++        val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
++        val labelWidth = with(density) {
++            measurer.measure(items[selectedIndex].label, style = labelStyle, maxLines = 1).size.width.toDp()
++        }
++        val available = (maxWidth - 10.dp).coerceAtLeast(0.dp)
++        val compactWidth = minOf(48.dp, available / items.size.toFloat())
++        val targetExpanded = (labelWidth + 43.dp).coerceAtLeast(compactWidth)
++            .coerceAtMost((available - compactWidth * (items.size - 1)).coerceAtLeast(compactWidth))
++        val expandedWidth by animateDpAsState(
++            targetValue = targetExpanded,
++            animationSpec = tween(if (glass.reduceMotion) 0 else 240, easing = FastOutSlowInEasing),
++            label = "floating_nav_expanded_width"
++        )
+         BoxWithConstraints(
+             modifier = Modifier
+-                .widthIn(max = 340.dp)
+-                .fillMaxWidth()
++                .width((expandedWidth + compactWidth * (items.size - 1) + 10.dp).coerceAtMost(maxWidth))
+                 .height(66.dp)
+@@ -161,12 +176,2 @@
+             val count = items.size
+             val fontScale = LocalDensity.current.fontScale
+-            // The inactive tabs reserve their own touch targets; only the active tab gets a label.
+-            val targetLabelWidth = if (fontScale > 1.3f) 156.dp else 112.dp
+-            val compactWidth = if (count > 1) {
+-                minOf(
+-                    60.dp,
+-                    maxOf(48.dp, (maxWidth - targetLabelWidth) / (count - 1).toFloat()),
+-                    maxWidth / count.toFloat()
+-                )
+-            } else maxWidth
+-            val expandedWidth = maxWidth - compactWidth * (count - 1)

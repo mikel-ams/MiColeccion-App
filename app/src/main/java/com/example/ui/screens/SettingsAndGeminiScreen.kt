@@ -167,7 +167,8 @@ fun SettingsAndGeminiScreen(
     onMoveGroupDown: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
     onAddProvider: (String, String) -> Unit,
-    onDeleteProvider: (String) -> Unit
+    onDeleteProvider: (String) -> Unit,
+    catalogProducts: List<com.example.domain.model.Product> = emptyList()
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
@@ -1013,6 +1014,16 @@ fun SettingsAndGeminiScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SettingSectionHeading("services", "Gestión y Suscripciones", Icons.Rounded.People, this@SharedTransitionLayout, this@AnimatedContent)
+                var linksOpen by remember { mutableStateOf(false) }
+                OutlinedButton(onClick = { linksOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Configurar vínculos de servicios")
+                }
+                if (linksOpen) {
+                    val eligible = remember(catalogProducts, groups) {
+                        com.example.domain.model.ServiceProductMatcher.eligibleProducts(catalogProducts, groups)
+                    }
+                    ServiceLinksManager(clientsViewModel, eligible) { linksOpen = false }
+                }
                 Text(
                     text = "Conecta tu cuenta de Google para acceder directamente a la pestaña Subscriptores. Al registrar pagos solo se modifica la columna D (la fórmula de la columna E queda intacta).",
                     style = MaterialTheme.typography.bodySmall,

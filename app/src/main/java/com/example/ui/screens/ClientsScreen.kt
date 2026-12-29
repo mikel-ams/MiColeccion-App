@@ -295,26 +295,15 @@ fun ClientsScreen(
     var isFabExpanded by remember { mutableStateOf(true) }
     var activeModal by remember { mutableStateOf<ClientsModalState>(ClientsModalState.None) }
     var showServiceCostsDialog by remember { mutableStateOf(false) }
+    var linkTarget by remember { mutableStateOf<String?>(null) }
     var showServiceLinks by remember { mutableStateOf(false) }
 
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchOriginIsHeader by remember { mutableStateOf(false) }
     var hasObservedHeaderSwap by remember { mutableStateOf(false) }
 
-    val isInlineSearchVisible by remember(listState) {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            if (info.visibleItemsInfo.isEmpty()) {
-                listState.firstVisibleItemIndex == 0
-            } else {
-                val item = info.visibleItemsInfo
-                    .firstOrNull { it.key == "clients_inline_search_bar" }
-                item != null && (item.offset + item.size) > 0
-            }
-        }
-    }
     val hasDataOrAccountEarly = uiState.isGoogleConnected || uiState.allEntries.isNotEmpty()
-    val showSearchInHeader = hasDataOrAccountEarly && !isInlineSearchVisible
+    val showSearchInHeader = hasDataOrAccountEarly
     val useHeaderShared = if (isSearchOpen) searchOriginIsHeader else showSearchInHeader
     val headerSwapBlur = remember { Animatable(0f) }
 
@@ -607,8 +596,8 @@ fun ClientsScreen(
                 }
             }
 
-            // Inline pill search bar matching Catálogo style & scroll-to-header animation
-            item(key = "clients_inline_search_bar") {
+            // Keep the inline fallback only when the header search is unavailable.
+            if (!showSearchInHeader && hasDataOrAccountEarly) item(key = "clients_inline_search_bar") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -722,6 +711,20 @@ fun ClientsScreen(
                     )
                 }
 
+                if (uiState.viewMode == ClientsViewMode.SUMMARY) {
+                    item(key = "monthly_catalog_profit") {
+                        MonthlyCatalogProfitCard(
+                            entries = uiState.allEntries,
+                            links = uiState.serviceProductLinks,
+                            products = catalogProducts,
+                            today = uiState.today,
+                            baseRate = uiState.baseRateCup,
+                            surcharge = uiState.clientSurchargeCup,
+                            onLinks = { showServiceLinks = true },
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
                 item(key = "clients_section_header") {
                     SectionHeaderRow(
                         title = "Clientes Activos",
@@ -1519,29 +1522,20 @@ fun ClientsScreen(
             fileHint = remember(context) { ServiceCostCodec.filePathHint(context) },
             onSaveCost = { name, cost -> viewModel.saveServiceCost(context, name, cost) },
             onDeleteCost = { name -> viewModel.removeServiceCost(context, name) },
-            onSaveLink = { name, productId -> viewModel.saveServiceProductLink(context, name, productId) },
-            onRemoveLink = { name -> viewModel.removeServiceProductLink(context, name) },
-            onOpenLinks = { showServiceCostsDialog = false; showServiceLinks = true },
+            onOpenLinks = { name ->
+                linkTarget = name
+                showServiceCostsDialog = false
+                showServiceLinks = true
+            },
             onDismiss = { showServiceCostsDialog = false }
         )
     }
 
     if (showServiceLinks) {
-        ServiceLinksSheet(
-            serviceNames = uiState.allEntries.map { it.service } + uiState.serviceCosts.map { it.serviceName } +
-                uiState.serviceProductLinks.map { it.serviceName },
-            links = uiState.serviceProductLinks,
-            eligibleProducts = eligibleServiceProducts,
-            onSave = { service, productId ->
-                // Reconfirming the same product must not discard an existing price override.
-                val previous = uiState.serviceProductLinks.firstOrNull {
-                    it.normalizedKey == normalizeServiceKey(service) && it.productId == productId
-                }
-                viewModel.saveServiceProductLink(context, service, productId, previous?.overridePriceUsd)
-            },
-            onRemove = { viewModel.removeServiceProductLink(context, it) },
-            onDismiss = { showServiceLinks = false }
-        )
+        ServiceLinksManager(viewModel, eligibleServiceProducts, linkTarget) {
+            linkTarget = null
+            showServiceLinks = false
+        }
     }
 
     paymentTarget?.let { target ->
@@ -1704,11 +1698,12 @@ private fun ClientsViewModeSelector(
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ClientsViewMode.entries.forEachIndexed { index, mode ->
+        val modes = listOf(ClientsViewMode.SUMMARY, ClientsViewMode.CARDS, ClientsViewMode.COMPACT)
+        modes.forEachIndexed { index, mode ->
             val selected = selectedMode == mode
             val shapes = when (index) {
                 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                ClientsViewMode.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
             }
             val icon = when (mode) {
@@ -2875,15 +2870,12 @@ private fun ServiceCostsDialog(
     fileHint: String,
     onSaveCost: (String, Double) -> Unit,
     onDeleteCost: (String) -> Unit,
-    onSaveLink: (String, String) -> Unit,
-    onRemoveLink: (String) -> Unit,
-    onOpenLinks: () -> Unit,
+    onOpenLinks: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var serviceNameDraft by remember { mutableStateOf("") }
     var costUsdDraft by remember { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
-    var pickerForService by remember { mutableStateOf<String?>(null) }
 
     val sortedCosts = remember(costs) {
         costs.sortedBy { it.serviceName.lowercase(Locale.ROOT) }
@@ -2911,7 +2903,7 @@ private fun ServiceCostsDialog(
                 )
 
                 FilledTonalButton(
-                    onClick = onOpenLinks,
+                    onClick = { onOpenLinks(null) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Rounded.Link, contentDescription = null)
@@ -3098,54 +3090,11 @@ private fun ServiceCostsDialog(
                                                 )
                                             }
                                         }
-                                        if (eligibleProducts.isNotEmpty()) {
-                                            Box {
-                                                IconButton(
-                                                    onClick = { pickerForService = entry.serviceName },
-                                                    modifier = Modifier.testTag("service_cost_link_${entry.normalizedKey.replace(' ', '_')}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Link,
-                                                        contentDescription = "Asociar ${entry.serviceName} con producto",
-                                                        tint = if (resolved?.isManualLink == true) {
-                                                            MaterialTheme.colorScheme.primary
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        }
-                                                    )
-                                                }
-                                                DropdownMenu(
-                                                    expanded = pickerForService == entry.serviceName,
-                                                    onDismissRequest = { pickerForService = null },
-                                                    modifier = Modifier
-                                                        .widthIn(max = 300.dp)
-                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                ) {
-                                                    if (resolved?.isManualLink == true) {
-                                                        DropdownMenuItem(
-                                                            text = { Text("Quitar vínculo manual", color = MaterialTheme.colorScheme.error) },
-                                                            onClick = {
-                                                                pickerForService = null
-                                                                onRemoveLink(entry.serviceName)
-                                                            }
-                                                        )
-                                                    }
-                                                    eligibleProducts.forEach { prod ->
-                                                        DropdownMenuItem(
-                                                            text = {
-                                                                Column {
-                                                                    Text(prod.product.name, fontWeight = FontWeight.SemiBold)
-                                                                    Text(prod.groupPath, style = MaterialTheme.typography.labelSmall)
-                                                                }
-                                                            },
-                                                            onClick = {
-                                                                pickerForService = null
-                                                                onSaveLink(entry.serviceName, prod.product.id)
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                        IconButton(
+                                            onClick = { onOpenLinks(entry.serviceName) },
+                                            modifier = Modifier.testTag("service_cost_link_${entry.normalizedKey.replace(' ', '_')}")
+                                        ) {
+                                            Icon(Icons.Rounded.Link, contentDescription = "Revisar vínculo de ${entry.serviceName}")
                                         }
                                         IconButton(
                                             onClick = {
@@ -3191,10 +3140,38 @@ private fun ServiceCostsDialog(
 }
 
 
+@Composable
+internal fun ServiceLinksManager(
+    viewModel: ClientsViewModel,
+    eligibleServiceProducts: List<EligibleServiceProduct>,
+    initialService: String? = null,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        ServiceLinksSheet(
+            serviceNames = uiState.allEntries.map { it.service } + uiState.serviceCosts.map { it.serviceName } +
+                uiState.serviceProductLinks.map { it.serviceName },
+            links = uiState.serviceProductLinks,
+            eligibleProducts = eligibleServiceProducts,
+            onSave = { service, productId ->
+                // Reconfirming the same product must not discard an existing price override.
+                val previous = uiState.serviceProductLinks.firstOrNull {
+                    it.normalizedKey == normalizeServiceKey(service) && it.productId == productId
+                }
+                viewModel.saveServiceProductLink(context, service, productId, previous?.overridePriceUsd)
+            },
+            onRemove = { viewModel.removeServiceProductLink(context, it) },
+            initialService = initialService,
+            onDismiss = onDismiss
+        )
+}
+
 /** Review explicit links independently of provider costs; suggestions are not persisted until confirmed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ServiceLinksSheet(
+    initialService: String?,
     serviceNames: List<String>,
     links: List<ServiceProductLink>,
     eligibleProducts: List<EligibleServiceProduct>,
@@ -3211,8 +3188,14 @@ private fun ServiceLinksSheet(
     val byId = remember(eligibleProducts) { eligibleProducts.associateBy { it.product.id } }
     val byService = remember(links) { links.associateBy { it.normalizedKey } }
     var query by remember { mutableStateOf("") }
-    var selectedService by remember { mutableStateOf<String?>(null) }
-    var draftProduct by remember { mutableStateOf<String?>(null) }
+    var selectedService by remember { mutableStateOf(initialService) }
+    var draftProduct by remember {
+        mutableStateOf(initialService?.let { name ->
+            val link = byService[normalizeServiceKey(name)]
+            if (link == null) ServiceProductMatcher.autoMatch(name, eligibleProducts)?.product?.id
+            else byId[link.productId]?.product?.id
+        })
+    }
     var productQuery by remember { mutableStateOf("") }
     var confirmRemoval by remember { mutableStateOf(false) }
 

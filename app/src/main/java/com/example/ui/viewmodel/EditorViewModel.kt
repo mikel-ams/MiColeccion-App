@@ -49,6 +49,8 @@ data class EditorUiState(
     val selectedProviderIds: List<String> = emptyList(),
     // Preserved even when switching to VARIANTS or PLANS
     val providerPriceTexts: Map<String, String> = emptyMap(),
+    val providerCostTexts: Map<String, String> = emptyMap(),
+    val providerCommissionTexts: Map<String, String> = emptyMap(),
     val options: List<ProductOption> = emptyList(),
     val tags: List<String> = emptyList(),
     val suggestedTags: List<String> = emptyList(),
@@ -155,9 +157,15 @@ class EditorViewModel(
                 availability = product.availability,
                 groupId = product.groupId,
                 selectedProviderIds = product.providerIds,
-                providerPriceTexts = product.providerPrices.associate {
-                    it.providerId to (if (it.price % 1.0 == 0.0) it.price.toLong().toString() else it.price.toString())
-                },
+                providerPriceTexts = product.providerPrices
+                    .filter { it.price > 0.0 }
+                    .associate { it.providerId to PriceFormatter.formatInput(it.price) },
+                providerCostTexts = product.providerPrices
+                    .filter { it.costText.isNotBlank() }
+                    .associate { it.providerId to it.costText },
+                providerCommissionTexts = product.providerPrices
+                    .filter { it.commissionText.isNotBlank() }
+                    .associate { it.providerId to it.commissionText },
                 options = product.options,
                 tags = product.tags,
                 imagePaths = product.images.map { it.relativePath },
@@ -234,6 +242,14 @@ class EditorViewModel(
 
     fun updateProviderPrice(providerId: String, value: String) = mutateAndScheduleDraft {
         copy(providerPriceTexts = providerPriceTexts + (providerId to value))
+    }
+
+    fun updateProviderCost(providerId: String, value: String) = mutateAndScheduleDraft {
+        copy(providerCostTexts = providerCostTexts + (providerId to value))
+    }
+
+    fun updateProviderCommission(providerId: String, value: String) = mutateAndScheduleDraft {
+        copy(providerCommissionTexts = providerCommissionTexts + (providerId to value))
     }
 
     fun addTag(tag: String) = mutateAndScheduleDraft {
@@ -651,10 +667,26 @@ class EditorViewModel(
             _state.update { it.copy(isSaving = true, errorMessage = null) }
             try {
                 val providerMap = allProviders.associateBy { it.id }
-                // Preserve provider prices in DB even if modality is VARIANTS/PLANS
-                val preservedPrices = s.providerPriceTexts.mapNotNull { (pId, raw) ->
-                    val price = PriceFormatter.parsePositiveDouble(raw) ?: return@mapNotNull null
-                    ProviderPrice(pId, providerMap[pId]?.name ?: pId, price)
+                // Preserve provider sale price, cost, and commission even if modality is VARIANTS/PLANS
+                val allOfferProviderIds = (
+                    s.providerPriceTexts.keys +
+                        s.providerCostTexts.keys +
+                        s.providerCommissionTexts.keys
+                    ).distinct()
+                val preservedPrices = allOfferProviderIds.mapNotNull { pId ->
+                    val salePrice = PriceFormatter.parsePositiveDouble(s.providerPriceTexts[pId].orEmpty()) ?: 0.0
+                    val costText = s.providerCostTexts[pId].orEmpty().trim()
+                    val commissionText = s.providerCommissionTexts[pId].orEmpty().trim()
+                    if (salePrice <= 0.0 && costText.isBlank() && commissionText.isBlank()) {
+                        return@mapNotNull null
+                    }
+                    ProviderPrice(
+                        providerId = pId,
+                        providerName = providerMap[pId]?.name ?: pId,
+                        price = salePrice,
+                        costText = costText,
+                        commissionText = commissionText
+                    )
                 }
 
                 val id = if (s.isEditingExisting) s.productId else {

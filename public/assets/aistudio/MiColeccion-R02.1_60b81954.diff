@@ -1,0 +1,316 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -16,8 +16,8 @@
+     applicationId = "com.ams.thecatalog"
+     minSdk = 24
+     targetSdk = 37
+-    versionCode = 17
+-    versionName = "2.10.0"
++    versionCode = 18
++    versionName = "2.10.1"
+ 
+     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+   }
+diff --git a/app/src/main/java/com/example/MainActivity.kt b/app/src/main/java/com/example/MainActivity.kt
+--- a/app/src/main/java/com/example/MainActivity.kt
++++ b/app/src/main/java/com/example/MainActivity.kt
+@@ -252,6 +252,7 @@
+         }
+     }
+     var subRoute by remember { mutableStateOf<SubRoute>(SubRoute.None) }
++    var restoreSearch by remember { mutableStateOf(false) }
+     var lastOpenedSourceKey by remember { mutableStateOf<String?>(null) }
+     var openedEditorFromFab by remember { mutableStateOf(false) }
+     var isCatalogSearchOpen by remember { mutableStateOf(false) }
+@@ -760,6 +761,7 @@
+                                                         mediaStorage = container.mediaStorageManager,
+                                                         onOpenDrawer = { scope.launch { drawerState.open() } },
+                                                         onOpenProduct = { p, sourceKey ->
++                                                            restoreSearch = sourceKey.startsWith("search_")
+                                                             lastOpenedSourceKey = sourceKey
+                                                             subRoute = SubRoute.Detail(p.id)
+                                                         },
+@@ -784,7 +786,8 @@
+                                                         listState = catalogListState,
+                                                         sharedTransitionScope = this@SharedTransitionLayout,
+                                                         animatedVisibilityScope = this@AnimatedContent,
+-                                                        onSearchOpenChange = { isCatalogSearchOpen = it },
++                                                        restoreSearchOnEntry = restoreSearch,
++                                                        onSearchOpenChange = { isCatalogSearchOpen = it; if (it) restoreSearch = false },
+                                                         onMoveProductUp = catalogVm::moveProductUp,
+                                                         onMoveProductDown = catalogVm::moveProductDown,
+                                                         onImportAdProduct = { ad ->
+@@ -873,6 +876,7 @@
+                                                     providers = catalogState.providers,
+                                                     settingsViewModel = settingsVm,
+                                                     clientsViewModel = clientsVm,
++                                                    catalogProducts = catalogState.allProducts,
+                                                     geminiVault = container.geminiVault,
+                                                     onOpenDrawer = { scope.launch { drawerState.open() } },
+                                                     onImportZip = launchImportZip,
+diff --git a/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt b/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
+--- a/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
+@@ -182,13 +182,14 @@
+     onSearchOpenChange: (Boolean) -> Unit = {},
+     onMoveProductUp: (String) -> Unit = {},
+     onMoveProductDown: (String) -> Unit = {},
+-    onImportAdProduct: (ParsedAdProduct) -> Unit = {}
++    onImportAdProduct: (ParsedAdProduct) -> Unit = {},
++    restoreSearchOnEntry: Boolean = false
+ ) {
+     val haptics = LocalHapticFeedback.current
+     val glass = LocalGlassSettings.current
+     var showFiltersPanel by remember { mutableStateOf(false) }
+     var sortMenuOpen by remember { mutableStateOf(false) }
+-    var isSearchOpen by remember { mutableStateOf(false) }
++    var isSearchOpen by remember { mutableStateOf(restoreSearchOnEntry) }
+     var searchOriginIsHeader by remember { mutableStateOf(false) }
+     var hasObservedHeaderSwap by remember { mutableStateOf(false) }
+     var showAdImportDialog by remember { mutableStateOf(false) }
+@@ -1058,7 +1059,7 @@
+             val focusRequester = remember { FocusRequester() }
+             val keyboardController = LocalSoftwareKeyboardController.current
+             LaunchedEffect(Unit) {
+-                focusRequester.requestFocus()
++                if (!restoreSearchOnEntry) focusRequester.requestFocus()
+             }
+             val sharedOverlayMod = if (!glass.reduceMotion && sharedTransitionScope != null) {
+                 with(sharedTransitionScope) {
+@@ -1374,10 +1375,11 @@
+                                             onClick = {
+                                                 onCommitQuery(activeQuery)
+                                                 keyboardController?.hide()
+-                                                isSearchOpen = false
+                                                 onOpenProduct(product, "search_${product.id}")
+                                             },
+-                                            sharedKey = "search_${product.id}"
++                                            sharedKey = "search_${product.id}",
++                                            sharedTransitionScope = sharedTransitionScope,
++                                            animatedVisibilityScope = animatedVisibilityScope
+                                         )
+                                     }
+                                 }
+diff --git a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+--- a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+@@ -295,6 +295,7 @@
+     var isFabExpanded by remember { mutableStateOf(true) }
+     var activeModal by remember { mutableStateOf<ClientsModalState>(ClientsModalState.None) }
+     var showServiceCostsDialog by remember { mutableStateOf(false) }
++    var linkTarget by remember { mutableStateOf<String?>(null) }
+     var showServiceLinks by remember { mutableStateOf(false) }
+ 
+     var isSearchOpen by remember { mutableStateOf(false) }
+@@ -1519,29 +1520,20 @@
+             fileHint = remember(context) { ServiceCostCodec.filePathHint(context) },
+             onSaveCost = { name, cost -> viewModel.saveServiceCost(context, name, cost) },
+             onDeleteCost = { name -> viewModel.removeServiceCost(context, name) },
+-            onSaveLink = { name, productId -> viewModel.saveServiceProductLink(context, name, productId) },
+-            onRemoveLink = { name -> viewModel.removeServiceProductLink(context, name) },
+-            onOpenLinks = { showServiceCostsDialog = false; showServiceLinks = true },
++            onOpenLinks = { name ->
++                linkTarget = name
++                showServiceCostsDialog = false
++                showServiceLinks = true
++            },
+             onDismiss = { showServiceCostsDialog = false }
+         )
+     }
+ 
+     if (showServiceLinks) {
+-        ServiceLinksSheet(
+-            serviceNames = uiState.allEntries.map { it.service } + uiState.serviceCosts.map { it.serviceName } +
+-                uiState.serviceProductLinks.map { it.serviceName },
+-            links = uiState.serviceProductLinks,
+-            eligibleProducts = eligibleServiceProducts,
+-            onSave = { service, productId ->
+-                // Reconfirming the same product must not discard an existing price override.
+-                val previous = uiState.serviceProductLinks.firstOrNull {
+-                    it.normalizedKey == normalizeServiceKey(service) && it.productId == productId
+-                }
+-                viewModel.saveServiceProductLink(context, service, productId, previous?.overridePriceUsd)
+-            },
+-            onRemove = { viewModel.removeServiceProductLink(context, it) },
+-            onDismiss = { showServiceLinks = false }
+-        )
++        ServiceLinksManager(viewModel, eligibleServiceProducts, linkTarget) {
++            linkTarget = null
++            showServiceLinks = false
++        }
+     }
+ 
+     paymentTarget?.let { target ->
+@@ -2875,15 +2867,12 @@
+     fileHint: String,
+     onSaveCost: (String, Double) -> Unit,
+     onDeleteCost: (String) -> Unit,
+-    onSaveLink: (String, String) -> Unit,
+-    onRemoveLink: (String) -> Unit,
+-    onOpenLinks: () -> Unit,
++    onOpenLinks: (String?) -> Unit,
+     onDismiss: () -> Unit
+ ) {
+     var serviceNameDraft by remember { mutableStateOf("") }
+     var costUsdDraft by remember { mutableStateOf("") }
+     var inputError by remember { mutableStateOf<String?>(null) }
+-    var pickerForService by remember { mutableStateOf<String?>(null) }
+ 
+     val sortedCosts = remember(costs) {
+         costs.sortedBy { it.serviceName.lowercase(Locale.ROOT) }
+@@ -2911,7 +2900,7 @@
+                 )
+ 
+                 FilledTonalButton(
+-                    onClick = onOpenLinks,
++                    onClick = { onOpenLinks(null) },
+                     modifier = Modifier.fillMaxWidth()
+                 ) {
+                     Icon(Icons.Rounded.Link, contentDescription = null)
+@@ -3098,54 +3087,11 @@
+                                                 )
+                                             }
+                                         }
+-                                        if (eligibleProducts.isNotEmpty()) {
+-                                            Box {
+-                                                IconButton(
+-                                                    onClick = { pickerForService = entry.serviceName },
+-                                                    modifier = Modifier.testTag("service_cost_link_${entry.normalizedKey.replace(' ', '_')}")
+-                                                ) {
+-                                                    Icon(
+-                                                        imageVector = Icons.Rounded.Link,
+-                                                        contentDescription = "Asociar ${entry.serviceName} con producto",
+-                                                        tint = if (resolved?.isManualLink == true) {
+-                                                            MaterialTheme.colorScheme.primary
+-                                                        } else {
+-                                                            MaterialTheme.colorScheme.onSurfaceVariant
+-                                                        }
+-                                                    )
+-                                                }
+-                                                DropdownMenu(
+-                                                    expanded = pickerForService == entry.serviceName,
+-                                                    onDismissRequest = { pickerForService = null },
+-                                                    modifier = Modifier
+-                                                        .widthIn(max = 300.dp)
+-                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+-                                                ) {
+-                                                    if (resolved?.isManualLink == true) {
+-                                                        DropdownMenuItem(
+-                                                            text = { Text("Quitar vínculo manual", color = MaterialTheme.colorScheme.error) },
+-                                                            onClick = {
+-                                                                pickerForService = null
+-                                                                onRemoveLink(entry.serviceName)
+-                                                            }
+-                                                        )
+-                                                    }
+-                                                    eligibleProducts.forEach { prod ->
+-                                                        DropdownMenuItem(
+-                                                            text = {
+-                                                                Column {
+-                                                                    Text(prod.product.name, fontWeight = FontWeight.SemiBold)
+-                                                                    Text(prod.groupPath, style = MaterialTheme.typography.labelSmall)
+-                                                                }
+-                                                            },
+-                                                            onClick = {
+-                                                                pickerForService = null
+-                                                                onSaveLink(entry.serviceName, prod.product.id)
+-                                                            }
+-                                                        )
+-                                                    }
+-                                                }
+-                                            }
++                                        IconButton(
++                                            onClick = { onOpenLinks(entry.serviceName) },
++                                            modifier = Modifier.testTag("service_cost_link_${entry.normalizedKey.replace(' ', '_')}")
++                                        ) {
++                                            Icon(Icons.Rounded.Link, contentDescription = "Revisar vínculo de ${entry.serviceName}")
+                                         }
+                                         IconButton(
+                                             onClick = {
+@@ -3191,10 +3137,38 @@
+ }
+ 
+ 
++@Composable
++internal fun ServiceLinksManager(
++    viewModel: ClientsViewModel,
++    eligibleServiceProducts: List<EligibleServiceProduct>,
++    initialService: String? = null,
++    onDismiss: () -> Unit
++) {
++    val context = LocalContext.current
++    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
++        ServiceLinksSheet(
++            serviceNames = uiState.allEntries.map { it.service } + uiState.serviceCosts.map { it.serviceName } +
++                uiState.serviceProductLinks.map { it.serviceName },
++            links = uiState.serviceProductLinks,
++            eligibleProducts = eligibleServiceProducts,
++            onSave = { service, productId ->
++                // Reconfirming the same product must not discard an existing price override.
++                val previous = uiState.serviceProductLinks.firstOrNull {
++                    it.normalizedKey == normalizeServiceKey(service) && it.productId == productId
++                }
++                viewModel.saveServiceProductLink(context, service, productId, previous?.overridePriceUsd)
++            },
++            onRemove = { viewModel.removeServiceProductLink(context, it) },
++            initialService = initialService,
++            onDismiss = onDismiss
++        )
++}
++
+ /** Review explicit links independently of provider costs; suggestions are not persisted until confirmed. */
+ @OptIn(ExperimentalMaterial3Api::class)
+ @Composable
+ private fun ServiceLinksSheet(
++    initialService: String?,
+     serviceNames: List<String>,
+     links: List<ServiceProductLink>,
+     eligibleProducts: List<EligibleServiceProduct>,
+@@ -3211,8 +3185,14 @@
+     val byId = remember(eligibleProducts) { eligibleProducts.associateBy { it.product.id } }
+     val byService = remember(links) { links.associateBy { it.normalizedKey } }
+     var query by remember { mutableStateOf("") }
+-    var selectedService by remember { mutableStateOf<String?>(null) }
+-    var draftProduct by remember { mutableStateOf<String?>(null) }
++    var selectedService by remember { mutableStateOf(initialService) }
++    var draftProduct by remember {
++        mutableStateOf(initialService?.let { name ->
++            val link = byService[normalizeServiceKey(name)]
++            if (link == null) ServiceProductMatcher.autoMatch(name, eligibleProducts)?.product?.id
++            else byId[link.productId]?.product?.id
++        })
++    }
+     var productQuery by remember { mutableStateOf("") }
+     var confirmRemoval by remember { mutableStateOf(false) }
+ 
+diff --git a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+--- a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+@@ -167,7 +167,8 @@
+     onMoveGroupDown: (String) -> Unit,
+     onDeleteGroup: (String) -> Unit,
+     onAddProvider: (String, String) -> Unit,
+-    onDeleteProvider: (String) -> Unit
++    onDeleteProvider: (String) -> Unit,
++    catalogProducts: List<com.example.domain.model.Product> = emptyList()
+ ) {
+     val context = LocalContext.current
+     val activity = context as? FragmentActivity
+@@ -1013,6 +1014,16 @@
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+                 SettingSectionHeading("services", "Gestión y Suscripciones", Icons.Rounded.People, this@SharedTransitionLayout, this@AnimatedContent)
++                var linksOpen by remember { mutableStateOf(false) }
++                OutlinedButton(onClick = { linksOpen = true }, modifier = Modifier.fillMaxWidth()) {
++                    Text("Configurar vínculos de servicios")
++                }
++                if (linksOpen) {
++                    val eligible = remember(catalogProducts, groups) {
++                        com.example.domain.model.ServiceProductMatcher.eligibleProducts(catalogProducts, groups)
++                    }
++                    ServiceLinksManager(clientsViewModel, eligible) { linksOpen = false }
++                }
+                 Text(
+                     text = "Conecta tu cuenta de Google para acceder directamente a la pestaña Subscriptores. Al registrar pagos solo se modifica la columna D (la fórmula de la columna E queda intacta).",
+                     style = MaterialTheme.typography.bodySmall,

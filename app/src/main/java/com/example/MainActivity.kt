@@ -252,6 +252,7 @@ private fun MiColeccionRoot(
         }
     }
     var subRoute by remember { mutableStateOf<SubRoute>(SubRoute.None) }
+    var restoreSearch by remember { mutableStateOf(false) }
     var lastOpenedSourceKey by remember { mutableStateOf<String?>(null) }
     var openedEditorFromFab by remember { mutableStateOf(false) }
     var isCatalogSearchOpen by remember { mutableStateOf(false) }
@@ -395,6 +396,10 @@ private fun MiColeccionRoot(
         }
         scope.launch { settingsVm.setWorkspaceFolder(null, null) }
         Toast.makeText(context, "Carpeta desvinculada", Toast.LENGTH_SHORT).show()
+    }
+    val toggleHideInternalCosts: () -> Unit = {
+        val nextHidden = !prefs.hideInternalCosts
+        scope.launch { container.preferencesRepository.setHideInternalCosts(nextHidden) }
     }
 
     MiColeccionTheme(
@@ -712,7 +717,9 @@ private fun MiColeccionRoot(
                                                         },
                                                         sharedSourceKey = lastOpenedSourceKey,
                                                         sharedTransitionScope = this@SharedTransitionLayout,
-                                                        animatedVisibilityScope = this@AnimatedContent
+                                                        animatedVisibilityScope = this@AnimatedContent,
+                                                        hideInternalCosts = prefs.hideInternalCosts,
+                                                        onToggleHideInternalCosts = toggleHideInternalCosts
                                                     )
                                                 } else {
                                                     subRoute = SubRoute.None
@@ -760,6 +767,7 @@ private fun MiColeccionRoot(
                                                         mediaStorage = container.mediaStorageManager,
                                                         onOpenDrawer = { scope.launch { drawerState.open() } },
                                                         onOpenProduct = { p, sourceKey ->
+                                                            restoreSearch = sourceKey.startsWith("search_")
                                                             lastOpenedSourceKey = sourceKey
                                                             subRoute = SubRoute.Detail(p.id)
                                                         },
@@ -784,14 +792,17 @@ private fun MiColeccionRoot(
                                                         listState = catalogListState,
                                                         sharedTransitionScope = this@SharedTransitionLayout,
                                                         animatedVisibilityScope = this@AnimatedContent,
-                                                        onSearchOpenChange = { isCatalogSearchOpen = it },
+                                                        restoreSearchOnEntry = restoreSearch,
+                                                        onSearchOpenChange = { isCatalogSearchOpen = it; if (it) restoreSearch = false },
                                                         onMoveProductUp = catalogVm::moveProductUp,
                                                         onMoveProductDown = catalogVm::moveProductDown,
                                                         onImportAdProduct = { ad ->
                                                             openedEditorFromFab = false
                                                             editorVm.prepareFromParsedAd(ad)
                                                             subRoute = SubRoute.Editor
-                                                        }
+                                                        },
+                                                        hideInternalCosts = prefs.hideInternalCosts,
+                                                        onToggleHideInternalCosts = toggleHideInternalCosts
                                                     )
 
                                                     if (!catalogState.isEmptyCatalog && !isCatalogSearchOpen) {
@@ -873,6 +884,7 @@ private fun MiColeccionRoot(
                                                     providers = catalogState.providers,
                                                     settingsViewModel = settingsVm,
                                                     clientsViewModel = clientsVm,
+                                                    catalogProducts = catalogState.allProducts,
                                                     geminiVault = container.geminiVault,
                                                     onOpenDrawer = { scope.launch { drawerState.open() } },
                                                     onImportZip = launchImportZip,

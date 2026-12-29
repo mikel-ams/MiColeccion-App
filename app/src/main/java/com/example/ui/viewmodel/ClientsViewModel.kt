@@ -74,7 +74,7 @@ data class ClientsUiState(
     val errorMessage: String? = null,
     val lastSyncedAtMillis: Long? = null,
     val today: LocalDate = SubscriptionDateParser.todayInHavana(),
-    val viewMode: ClientsViewMode = ClientsViewMode.CARDS,
+    val viewMode: ClientsViewMode = ClientsViewMode.SUMMARY,
     val serviceCosts: List<ServiceCostEntry> = ServiceCostDefaults.initialCosts,
     val serviceProductLinks: List<ServiceProductLink> = emptyList()
 ) {

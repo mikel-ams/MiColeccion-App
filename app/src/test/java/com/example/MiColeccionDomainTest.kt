@@ -7,6 +7,8 @@ import com.example.domain.logic.CommercialRules
 import com.example.domain.logic.DailySuggestionsEngine
 import com.example.domain.logic.MarkdownManifestParser
 import com.example.domain.logic.PriceFormatter
+import com.example.domain.logic.ProfitSource
+import com.example.domain.logic.ProviderPricingResolver
 import com.example.domain.model.AvailabilityStatus
 import com.example.domain.model.CatalogFilter
 import com.example.domain.model.CatalogGroup
@@ -738,5 +740,134 @@ class MiColeccionDomainTest {
     @Test
     fun museLimit_matchesV113MaxOf200Products() {
         assertEquals(200, CatalogLimits.MAX_MUSE_PRODUCTS)
+    }
+
+    @Test
+    fun parseNonNegativeAmount_handlesSeparatorsCurrencyZeroAndInvalid() {
+        assertEquals(7.5, PriceFormatter.parseNonNegativeAmount("7.5")!!, 0.0001)
+        assertEquals(7.5, PriceFormatter.parseNonNegativeAmount("7,50")!!, 0.0001)
+        assertEquals(12.34, PriceFormatter.parseNonNegativeAmount("$ 12.34 USD")!!, 0.0001)
+        assertEquals(1250.5, PriceFormatter.parseNonNegativeAmount("1,250.50")!!, 0.0001)
+        assertEquals(1250.5, PriceFormatter.parseNonNegativeAmount("1.250,50")!!, 0.0001)
+        assertEquals(1250.0, PriceFormatter.parseNonNegativeAmount("1,250")!!, 0.0001)
+        assertEquals(0.0, PriceFormatter.parseNonNegativeAmount("0")!!, 0.0001)
+        assertNull(PriceFormatter.parseNonNegativeAmount(""))
+        assertNull(PriceFormatter.parseNonNegativeAmount("sin costo"))
+        assertNull(PriceFormatter.parseNonNegativeAmount("-5"))
+    }
+
+    @Test
+    fun providerPricingResolver_mergesAllProvidersAndPrioritizesSavedCommission() {
+        val providers = listOf(
+            CatalogProvider("p1", "Norte", "", 0),
+            CatalogProvider("p2", "Sur", "", 1),
+            CatalogProvider("p3", "Centro", "", 2)
+        )
+        val product = Product(
+            id = "gemini-pro",
+            name = "Gemini Pro",
+            primaryPrice = 20.0,
+            currency = "USD",
+            providerIds = listOf("p1", "p2", "p3"),
+            providerPrices = listOf(
+                ProviderPrice("p1", "Norte", price = 20.0, costText = "12", commissionText = "6.5"),
+                ProviderPrice("p2", "", price = 18.0, costText = "11,50", commissionText = ""),
+                // Offer with sale price only (no cost/commission) must NOT treat sale price as cost
+                ProviderPrice("p-extra", "Extra", price = 19.0, costText = "", commissionText = "")
+            )
+        )
+
+        val resolved = ProviderPricingResolver.resolveOffers(product, providers)
+        // p1, p2, p-extra, plus p3 from providerIds (4 unique providers total)
+        assertEquals(4, resolved.size)
+
+        val p1 = resolved.first { it.providerId == "p1" }
+        assertEquals(12.0, p1.costPrice!!, 0.0001)
+        assertEquals(20.0, p1.salePrice!!, 0.0001)
+        assertEquals(6.5, p1.profit!!, 0.0001)
+        assertEquals(ProfitSource.SAVED_COMMISSION, p1.profitSource)
+
+        val p2 = resolved.first { it.providerId == "p2" }
+        assertEquals("Sur", p2.providerName)
+        assertEquals(11.5, p2.costPrice!!, 0.0001)
+        assertEquals(18.0, p2.salePrice!!, 0.0001)
+        assertEquals(6.5, p2.profit!!, 0.0001)
+        assertEquals(ProfitSource.COMPUTED_MARGIN, p2.profitSource)
+
+        val pExtra = resolved.first { it.providerId == "p-extra" }
+        assertNull(pExtra.costPrice)
+        assertNull(pExtra.profit)
+        assertNull(pExtra.profitSource)
+
+        val p3 = resolved.first { it.providerId == "p3" }
+        assertEquals("Centro", p3.providerName)
+        assertNull(p3.costPrice)
+        assertEquals(20.0, p3.salePrice!!, 0.0001)
+        assertTrue(p3.usesProductPrimaryPrice)
+        assertNull(p3.profit)
+    }
+
+    @Test
+    fun providerPricingResolver_readsCostTextNeverSalePriceAndConvertsCup() {
+        val saleOnly = ProviderPrice("p1", "Norte", price = 5000.0, costText = "", commissionText = "")
+        assertNull(ProviderPricingResolver.resolveCatalogUnitCostUsd("CUP", saleOnly, baseRateCup = 400.0))
+
+        val withCost = ProviderPrice("p1", "Norte", price = 5000.0, costText = "3200", commissionText = "800")
+        assertEquals(8.0, ProviderPricingResolver.resolveCatalogUnitCostUsd("CUP", withCost, baseRateCup = 400.0)!!, 0.0001)
+        assertEquals(2.0, ProviderPricingResolver.resolveCatalogUnitCommissionUsd("CUP", withCost, baseRateCup = 400.0)!!, 0.0001)
+        assertNull(ProviderPricingResolver.resolveCatalogUnitCostUsd("CUP", withCost, baseRateCup = null))
+    }
+
+    @Test
+    fun markdownParser_preservesCostOnlyOffersWithoutSettingZeroPrimaryPrice() {
+        val md = """
+            ---
+            {
+              "id": "netflix-4k",
+              "title": "Netflix 4K",
+              "price": "15",
+              "currency": "USD",
+              "offers": [
+                { "provider": "prov-a", "cost": "8.50", "commission": "5.00" },
+                { "provider": "prov-b", "price": "16", "cost": "9", "commission": "" }
+              ]
+            }
+            ---
+            Cuenta individual.
+        """.trimIndent()
+
+        val parsed = MarkdownManifestParser.parseBundle(
+            manifestJson = null,
+            markdownFiles = mapOf("datos/productos/netflix-4k.md" to md),
+            gruposJson = null,
+            proveedoresJson = null,
+            coloresJson = null,
+            etiquetasJson = null,
+            ordenProductosJson = null,
+            ajustesJson = null
+        )
+        val prod = parsed.products.first()
+        assertEquals(15.0, prod.primaryPrice!!, 0.0001)
+        assertEquals(2, prod.providerPrices.size)
+        val offerA = prod.providerPrices.first { it.providerId == "prov-a" }
+        assertEquals(0.0, offerA.price, 0.0001)
+        assertEquals("8.50", offerA.costText)
+        assertEquals("5.00", offerA.commissionText)
+
+        // Round-trip export must not write "price":"0" for cost-only offers
+        val exported = MarkdownManifestParser.toMarkdown(prod)
+        assertFalse(exported.contains("\"price\":\"0\""))
+        val reparsed = MarkdownManifestParser.parseBundle(
+            manifestJson = null,
+            markdownFiles = mapOf("datos/productos/netflix-4k.md" to exported),
+            gruposJson = null,
+            proveedoresJson = null,
+            coloresJson = null,
+            etiquetasJson = null,
+            ordenProductosJson = null,
+            ajustesJson = null
+        ).products.first()
+        assertEquals("8.50", reparsed.providerPrices.first { it.providerId == "prov-a" }.costText)
+        assertEquals("5.00", reparsed.providerPrices.first { it.providerId == "prov-a" }.commissionText)
     }
 }

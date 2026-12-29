@@ -281,7 +281,7 @@ object MarkdownManifestParser {
             }
         }
 
-        // Offers -> providerPrices (cost/commission kept internally for round-trip, never shown in UI/Muse)
+        // Offers -> providerPrices (preserves sale price, provider cost, and saved commission)
         val providerPrices = mutableListOf<ProviderPrice>()
         obj.optJSONArray("offers")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -291,15 +291,17 @@ object MarkdownManifestParser {
                 providerIds.add(pId)
                 val pName = providersMap[pId]?.name ?: prettifyProviderId(pId)
                 val offerPrice = parseJsonPositiveDouble(offer.opt("price"))
-                if (offerPrice != null) {
+                val costText = offer.optString("cost", "").trim()
+                val commissionText = offer.optString("commission", "").trim()
+                if (offerPrice != null || costText.isNotBlank() || commissionText.isNotBlank()) {
                     providerPrices.removeAll { it.providerId == pId }
                     providerPrices.add(
                         ProviderPrice(
                             providerId = pId,
                             providerName = pName,
-                            price = offerPrice,
-                            costText = offer.optString("cost", "").trim(),
-                            commissionText = offer.optString("commission", "").trim()
+                            price = offerPrice ?: 0.0,
+                            costText = costText,
+                            commissionText = commissionText
                         )
                     )
                 }
@@ -310,18 +312,22 @@ object MarkdownManifestParser {
                 val pp = arr.optJSONObject(i) ?: continue
                 val pId = ensureProvider(pp.optString("providerId").trim(), providersMap) ?: continue
                 providerIds.add(pId)
-                val price = parseJsonPositiveDouble(pp.opt("price")) ?: continue
-                val pName = pp.optString("providerName").ifBlank { providersMap[pId]?.name ?: pId }
-                providerPrices.removeAll { it.providerId == pId }
-                providerPrices.add(
-                    ProviderPrice(
-                        providerId = pId,
-                        providerName = pName,
-                        price = price,
-                        costText = pp.optString("cost", "").trim(),
-                        commissionText = pp.optString("commission", "").trim()
+                val price = parseJsonPositiveDouble(pp.opt("price"))
+                val costText = pp.optString("cost", "").trim()
+                val commissionText = pp.optString("commission", "").trim()
+                if (price != null || costText.isNotBlank() || commissionText.isNotBlank()) {
+                    val pName = pp.optString("providerName").ifBlank { providersMap[pId]?.name ?: pId }
+                    providerPrices.removeAll { it.providerId == pId }
+                    providerPrices.add(
+                        ProviderPrice(
+                            providerId = pId,
+                            providerName = pName,
+                            price = price ?: 0.0,
+                            costText = costText,
+                            commissionText = commissionText
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -458,7 +464,7 @@ object MarkdownManifestParser {
 
         val primaryPrice = parseJsonPositiveDouble(obj.opt("price"))
             ?: parseJsonPositiveDouble(obj.opt("primaryPrice"))
-            ?: providerPrices.firstOrNull()?.price
+            ?: providerPrices.firstOrNull { it.price > 0.0 }?.price
 
         val description = bodyDescription.ifBlank { obj.optString("description", "").trim() }
 
@@ -747,7 +753,9 @@ object MarkdownManifestParser {
             product.providerPrices.forEach { pp ->
                 offersArr.put(JSONObject().apply {
                     put("provider", pp.providerId)
-                    put("price", formatNumberString(pp.price))
+                    if (pp.price > 0.0) {
+                        put("price", formatNumberString(pp.price))
+                    }
                     put("cost", pp.costText)
                     put("commission", pp.commissionText)
                 })

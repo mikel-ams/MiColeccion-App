@@ -16,8 +16,8 @@ android {
     applicationId = "com.ams.thecatalog"
     minSdk = 24
     targetSdk = 37
-    versionCode = 17
-    versionName = "2.10.0"
+    versionCode = 20
+    versionName = "2.11.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -107,7 +107,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 tasks.register<Copy>("copyDebugApkToOutputs") {
   val apkDir = layout.buildDirectory.dir("outputs/apk/debug")
   val outName =
-    "MiColeccion-v${android.defaultConfig.versionName ?: "0.0.0"}-b${android.defaultConfig.versionCode ?: 1}.apk"
+    "MC-v${android.defaultConfig.versionName ?: "0.0.0"}-b${android.defaultConfig.versionCode ?: 1}.apk"
   from(apkDir.map { it.file("app-debug.apk") })
   into(layout.projectDirectory.dir("../outputs"))
   rename("app-debug\\.apk", outName)

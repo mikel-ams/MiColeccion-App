@@ -49,10 +49,11 @@ data class AppPreferences(
     val gestionRateLastUpdatedMillis: Long? = null,
     val paymentCardNumber: String = "",
     val paymentPhoneNumber: String = "",
-    val clientsViewMode: ClientsViewMode = ClientsViewMode.CARDS,
+    val clientsViewMode: ClientsViewMode = ClientsViewMode.SUMMARY,
     val clientsNotificationsEnabled: Boolean = true,
     val clientsSentAlerts: Set<String> = emptySet(),
-    val serviceCostsJson: String = ""
+    val serviceCostsJson: String = "",
+    val hideInternalCosts: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -83,6 +84,7 @@ class PreferencesRepository(private val context: Context) {
         val CLIENTS_NOTIFICATIONS_ENABLED = booleanPreferencesKey("clients_notifications_enabled")
         val CLIENTS_SENT_ALERTS_JSON = stringPreferencesKey("clients_sent_alerts_json")
         val SERVICE_COSTS_JSON = stringPreferencesKey("service_costs_json")
+        val HIDE_INTERNAL_COSTS = booleanPreferencesKey("hide_internal_costs")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -99,8 +101,8 @@ class PreferencesRepository(private val context: Context) {
         }.getOrDefault(CatalogViewMode.GRID)
 
         val clientsViewMode = runCatching {
-            ClientsViewMode.valueOf(prefs[Keys.CLIENTS_VIEW_MODE] ?: ClientsViewMode.CARDS.name)
-        }.getOrDefault(ClientsViewMode.CARDS)
+            ClientsViewMode.valueOf(prefs[Keys.CLIENTS_VIEW_MODE] ?: ClientsViewMode.SUMMARY.name)
+        }.getOrDefault(ClientsViewMode.SUMMARY)
 
         val accentVariant = AccentColorVariant.fromStoredName(prefs[Keys.ACCENT_VARIANT])
 
@@ -132,7 +134,8 @@ class PreferencesRepository(private val context: Context) {
             clientsViewMode = clientsViewMode,
             clientsNotificationsEnabled = prefs[Keys.CLIENTS_NOTIFICATIONS_ENABLED] ?: true,
             clientsSentAlerts = parseStringList(prefs[Keys.CLIENTS_SENT_ALERTS_JSON]).toSet(),
-            serviceCostsJson = prefs[Keys.SERVICE_COSTS_JSON].orEmpty()
+            serviceCostsJson = prefs[Keys.SERVICE_COSTS_JSON].orEmpty(),
+            hideInternalCosts = prefs[Keys.HIDE_INTERNAL_COSTS] ?: false
         )
     }
 
@@ -154,6 +157,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setReduceTransparency(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCE_TRANSPARENCY] = enabled }
+    }
+
+    suspend fun setHideInternalCosts(hidden: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_INTERNAL_COSTS] = hidden }
     }
 
     suspend fun setGeminiModel(model: String) {

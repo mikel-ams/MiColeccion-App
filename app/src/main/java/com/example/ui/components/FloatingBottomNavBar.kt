@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -55,6 +54,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -155,17 +155,43 @@ fun <T> FloatingBottomNavBar(
             .glassTopHighlight(shape = CircleShape, strokeWidth = 1.15.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
+        val density = LocalDensity.current
+        val fontScale = density.fontScale
+        val measurer = rememberTextMeasurer()
+        val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+        val activeLabel = items[selectedIndex].label
+        val labelWidth = remember(measurer, activeLabel, labelStyle, density) {
+            with(density) {
+                measurer.measure(activeLabel, style = labelStyle, maxLines = 1).size.width.toDp()
+            }
+        }
+        val available = (maxWidth - 10.dp).coerceAtLeast(0.dp)
+        val compactWidth = minOf(48.dp, available / items.size.toFloat())
+        // Matches R02.2 cumulative diff (14dp horizontal padding + 24dp icon + 5dp spacer + 5dp margin).
+        val targetExpanded = (labelWidth + 48.dp)
+            .coerceAtLeast(compactWidth)
+            .coerceAtMost((available - compactWidth * (items.size - 1)).coerceAtLeast(compactWidth))
+        // All widths and the indicator share the same bounded curve, so their edges stay aligned
+        // even when the user taps another destination before the current transition finishes.
+        val widthSpec = tween<Dp>(
+            durationMillis = if (glass.reduceMotion) 0 else 240,
+            easing = FastOutSlowInEasing
+        )
+        val expandedWidth by animateDpAsState(
+            targetValue = targetExpanded,
+            animationSpec = widthSpec,
+            label = "floating_nav_expanded_width"
+        )
         BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = 340.dp)
-                .fillMaxWidth()
+                .width((expandedWidth + compactWidth * (items.size - 1) + 10.dp).coerceAtMost(maxWidth))
                 .height(66.dp)
                 .shadow(
                     elevation = if (glass.isDark) 22.dp else 14.dp,
@@ -177,23 +203,6 @@ fun <T> FloatingBottomNavBar(
                 .padding(5.dp)
         ) {
             val count = items.size
-            val fontScale = LocalDensity.current.fontScale
-            // The inactive tabs reserve their own touch targets; only the active tab gets a label.
-            val targetLabelWidth = if (fontScale > 1.3f) 156.dp else 112.dp
-            val compactWidth = if (count > 1) {
-                minOf(
-                    60.dp,
-                    maxOf(48.dp, (maxWidth - targetLabelWidth) / (count - 1).toFloat()),
-                    maxWidth / count.toFloat()
-                )
-            } else maxWidth
-            val expandedWidth = maxWidth - compactWidth * (count - 1)
-            // All widths and the indicator use the same bounded curve, so their edges stay aligned
-            // even when the user taps another destination before the current transition finishes.
-            val widthSpec = tween<Dp>(
-                durationMillis = if (glass.reduceMotion) 0 else 240,
-                easing = FastOutSlowInEasing
-            )
             val pillOffset by animateDpAsState(
                 targetValue = compactWidth * selectedIndex,
                 animationSpec = widthSpec,
@@ -226,7 +235,7 @@ fun <T> FloatingBottomNavBar(
                     key(item.value) {
                         val isSelected = index == selectedIndex
                         val itemWidth by animateDpAsState(
-                            targetValue = if (isSelected) expandedWidth else compactWidth,
+                            targetValue = if (isSelected) targetExpanded else compactWidth,
                             animationSpec = widthSpec,
                             label = "floating_nav_item_width"
                         )

@@ -89,7 +89,7 @@ fun ExpressiveNavIcon(
     val contours = remember(drawable) { glyph.contours.map(::MeasuredContour) }
     val progress = remember { Animatable(1f) }
     val fill by animateFloatAsState(
-        targetValue = if (selected) 0.22f else 0f,
+        targetValue = if (selected) 0.42f else 0f,
         animationSpec = tween(if (reduceMotion) 0 else 220),
         label = "nav_accent_fill"
     )
@@ -102,7 +102,7 @@ fun ExpressiveNavIcon(
         if (selected && !reduceMotion) {
             // Repeat only on selection or an explicit tap of the selected tab.
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(420, easing = LinearEasing))
+            progress.animateTo(1f, tween(800, easing = LinearEasing))
         } else {
             progress.snapTo(1f)
         }
@@ -129,7 +129,7 @@ fun ExpressiveNavIcon(
                 if (reveal >= 1f) {
                     drawPath(contour.path, tint, style = stroke)
                 } else {
-                    drawPath(contour.path, tint, alpha = 0.70f, style = stroke)
+                    drawPath(contour.path, tint, alpha = 0.30f, style = stroke)
                     if (reveal > 0f) {
                         contour.segment.reset()
                         if (contour.measure.getSegment(0f, contour.measure.length * reveal, contour.segment, true)) {

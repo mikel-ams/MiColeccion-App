@@ -65,7 +65,10 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import com.example.ui.components.ExpressiveAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -109,6 +112,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.MediaStorageManager
 import com.example.domain.logic.PriceFormatter
+import com.example.domain.logic.ProfitSource
+import com.example.domain.logic.ProviderPricingResolver
 import com.example.domain.model.AvailabilityStatus
 import com.example.domain.model.CatalogGroup
 import com.example.domain.model.CatalogProvider
@@ -157,7 +162,9 @@ fun ProductDetailScreen(
     onDelete: () -> Unit,
     sharedSourceKey: String? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    hideInternalCosts: Boolean = false,
+    onToggleHideInternalCosts: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     var confirmDelete by remember { mutableStateOf(false) }
@@ -171,7 +178,11 @@ fun ProductDetailScreen(
     val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
     val edgeBg = MaterialTheme.colorScheme.background
+    val haptics = LocalHapticFeedback.current
     val galleryImages = remember(product.images) { product.images.sortedBy { it.sortOrder } }
+    val resolvedOffers = remember(product.providerPrices, product.providerIds, product.primaryPrice, providers) {
+        ProviderPricingResolver.resolveOffers(product, providers)
+    }
 
     val rootCardMod = if (sharedSourceKey != null) {
         Modifier
@@ -399,39 +410,150 @@ fun ProductDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (!hideInternalCosts) {
+                                val optPricing = remember(opt) { ProviderPricingResolver.resolveOptionPricing(opt) }
+                                if (optPricing.costPrice != null || optPricing.savedCommission != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = optPricing.costPrice?.let { "Costo: ${PriceFormatter.format(it, product.currency)}" }
+                                                ?: "Costo: Sin costo",
+                                            style = TechMonoStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        optPricing.profit?.let { prof ->
+                                            val sourceHint = if (optPricing.profitSource == ProfitSource.SAVED_COMMISSION) "com." else "est."
+                                            Text(
+                                                text = "Ganancia ($sourceHint): ${PriceFormatter.formatSigned(prof, product.currency)}",
+                                                style = TechMonoStyle,
+                                                color = if (prof < 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Show provider chips with icon and provider price
-            val assignedProviders = providers.filter { it.id in product.providerIds }
-            if (assignedProviders.isNotEmpty() || product.providerPrices.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Proveedores", style = MaterialTheme.typography.titleMedium)
-                    FlowRow(
-                        modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "providers", sharedTransitionScope, animatedVisibilityScope),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val renderedIds = mutableSetOf<String>()
-                        product.providerPrices.forEach { pp ->
-                            val resolvedName = pp.providerName.ifBlank {
-                                providers.firstOrNull { it.id == pp.providerId }?.name.orEmpty()
-                            }.ifBlank { "Proveedor" }
-                            renderedIds.add(pp.providerId)
-                            ProviderPriceChip(
-                                providerName = resolvedName,
-                                price = pp.price.takeIf { it > 0.0 },
-                                currency = product.currency
-                            )
-                        }
-                        assignedProviders.filter { it.id !in renderedIds }.forEach { prov ->
-                            ProviderPriceChip(
-                                providerName = prov.name,
-                                price = null,
-                                currency = product.currency
-                            )
+            // Internal provider breakdown card (hidden in client/privacy mode)
+            AnimatedVisibility(visible = !hideInternalCosts && resolvedOffers.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .optionalSharedPartBounds(sharedSourceKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Proveedores (${resolvedOffers.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    resolvedOffers.forEach { offer ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Storefront,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = offer.providerName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Costo proveedor",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = offer.costPrice?.let { PriceFormatter.format(it, product.currency) }
+                                                ?: "Sin costo",
+                                            style = TechMonoStyle.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (offer.costPrice != null) MaterialTheme.colorScheme.onSurface
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (offer.usesProductPrimaryPrice) "Venta (producto)" else "Venta (oferta)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = offer.salePrice?.let { PriceFormatter.format(it, product.currency) }
+                                                ?: "Sin venta",
+                                            style = TechMonoStyle.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = if ((offer.profit ?: 0.0) < 0.0) {
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                    } else if (offer.profit != null) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Ganancia",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if ((offer.profit ?: 0.0) < 0.0) MaterialTheme.colorScheme.onErrorContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = offer.profitSource?.label ?: "Falta costo o comisión",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if ((offer.profit ?: 0.0) < 0.0) MaterialTheme.colorScheme.onErrorContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = PriceFormatter.formatSigned(offer.profit, product.currency),
+                                            style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = when {
+                                                offer.profit == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                offer.profit < 0.0 -> MaterialTheme.colorScheme.error
+                                                else -> MaterialTheme.colorScheme.primary
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -485,6 +607,19 @@ fun ProductDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleHideInternalCosts()
+                        },
+                        modifier = Modifier.testTag("detail_privacy_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (hideInternalCosts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (hideInternalCosts) "Mostrar costos y ganancias" else "Ocultar costos y ganancias",
+                            tint = if (hideInternalCosts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     IconButton(onClick = onEdit, modifier = Modifier.optionalSharedCardBounds("edit_${product.id}", sharedTransitionScope, animatedVisibilityScope, CircleShape).testTag("detail_edit_button")) {
                         Icon(
                             Icons.Rounded.Edit,
@@ -1039,32 +1174,89 @@ fun ProductEditorScreen(
                 )
             }
 
-            // Provider prices visible ONLY in SINGLE_PRICE modality (preserved in state/DB when hidden)
+            // Provider sale price, real cost, and saved commission (preserved in state/DB when hidden)
             AnimatedVisibility(visible = uiState.showProviderPrices && uiState.selectedProviderIds.isNotEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlass(shape = RoundedCornerShape(20.dp))
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Precios por proveedor (opcional)", style = MaterialTheme.typography.titleSmall)
+                    Text("Costos, venta y ganancia por proveedor", style = MaterialTheme.typography.titleSmall)
                     uiState.selectedProviderIds.forEach { pId ->
                         val pName = providers.firstOrNull { it.id == pId }?.name ?: pId
-                        OutlinedTextField(
-                            value = uiState.providerPriceTexts[pId].orEmpty(),
-                            onValueChange = { viewModel.updateProviderPrice(pId, it) },
-                            label = { Text(pName) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        val costRaw = uiState.providerCostTexts[pId].orEmpty()
+                        val saleRaw = uiState.providerPriceTexts[pId].orEmpty()
+                        val commRaw = uiState.providerCommissionTexts[pId].orEmpty()
+                        val parsedCost = PriceFormatter.parsePositiveDouble(costRaw)
+                        val parsedSale = PriceFormatter.parsePositiveDouble(saleRaw)
+                            ?: PriceFormatter.parsePositiveDouble(uiState.primaryPriceText)
+                        val parsedComm = PriceFormatter.parseNonNegativeAmount(commRaw)
+                        val (previewProfit, previewSource) = ProviderPricingResolver.computeProfit(
+                            salePrice = parsedSale,
+                            costPrice = parsedCost,
+                            savedCommission = parsedComm
                         )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(pName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = costRaw,
+                                        onValueChange = { viewModel.updateProviderCost(pId, it) },
+                                        label = { Text("Costo prov.") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f).testTag("editor_provider_cost_$pId")
+                                    )
+                                    OutlinedTextField(
+                                        value = saleRaw,
+                                        onValueChange = { viewModel.updateProviderPrice(pId, it) },
+                                        label = { Text("Venta oferta") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f).testTag("editor_provider_sale_$pId")
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = commRaw,
+                                    onValueChange = { viewModel.updateProviderCommission(pId, it) },
+                                    label = { Text("Comisión / ganancia guardada (opcional)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("editor_provider_commission_$pId")
+                                )
+                                Text(
+                                    text = if (previewProfit != null && previewSource != null) {
+                                        "Ganancia vista previa (${previewSource.label}): ${PriceFormatter.formatSigned(previewProfit, uiState.currency)}"
+                                    } else {
+                                        "Ganancia vista previa: Sin calcular (falta costo o comisión)"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        previewProfit == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        previewProfit < 0.0 -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Variants / Plans editor (profit is intentionally NOT shown in UI)
+            // Variants / Plans editor (internal costs shown in editor only when present)
             AnimatedVisibility(visible = uiState.modality != CommercialModality.SINGLE_PRICE) {
                 Column(
                     modifier = Modifier
@@ -1078,7 +1270,7 @@ fun ProductEditorScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Los precios por proveedor se ocultan en esta modalidad, pero se conservan guardados por si vuelves a Precio único.",
+                        text = "Los precios y costos por proveedor se ocultan en esta modalidad, pero se conservan guardados por si vuelves a Precio único.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1101,6 +1293,21 @@ fun ProductEditorScreen(
                                         style = TechMonoStyle,
                                         color = MaterialTheme.colorScheme.primary
                                     )
+                                    val optPricing = remember(opt) { ProviderPricingResolver.resolveOptionPricing(opt) }
+                                    if (optPricing.costPrice != null || optPricing.savedCommission != null) {
+                                        Text(
+                                            text = buildString {
+                                                append("Costo: ")
+                                                append(optPricing.costPrice?.let { PriceFormatter.format(it, uiState.currency) } ?: "Sin costo")
+                                                optPricing.profit?.let { prof ->
+                                                    append(" · Ganancia: ")
+                                                    append(PriceFormatter.formatSigned(prof, uiState.currency))
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     if (opt.features.isNotEmpty()) {
                                         Text(opt.features.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }

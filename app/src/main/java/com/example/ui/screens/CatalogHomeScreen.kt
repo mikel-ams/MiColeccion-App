@@ -70,6 +70,8 @@ import androidx.compose.material.icons.rounded.Recycling
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import com.example.ui.components.ExpressiveAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -182,13 +184,16 @@ fun CatalogHomeScreen(
     onSearchOpenChange: (Boolean) -> Unit = {},
     onMoveProductUp: (String) -> Unit = {},
     onMoveProductDown: (String) -> Unit = {},
-    onImportAdProduct: (ParsedAdProduct) -> Unit = {}
+    onImportAdProduct: (ParsedAdProduct) -> Unit = {},
+    restoreSearchOnEntry: Boolean = false,
+    hideInternalCosts: Boolean = false,
+    onToggleHideInternalCosts: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     val glass = LocalGlassSettings.current
     var showFiltersPanel by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
-    var isSearchOpen by remember { mutableStateOf(false) }
+    var isSearchOpen by remember { mutableStateOf(restoreSearchOnEntry) }
     var searchOriginIsHeader by remember { mutableStateOf(false) }
     var hasObservedHeaderSwap by remember { mutableStateOf(false) }
     var showAdImportDialog by remember { mutableStateOf(false) }
@@ -283,6 +288,19 @@ fun CatalogHomeScreen(
                 }
             },
             actions = {
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleHideInternalCosts()
+                    },
+                    modifier = Modifier.testTag("catalog_privacy_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (hideInternalCosts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (hideInternalCosts) "Mostrar costos y ganancias" else "Ocultar costos y ganancias",
+                        tint = if (hideInternalCosts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 AnimatedContent(
                     targetState = showFolderInHeader,
                     transitionSpec = {
@@ -930,6 +948,7 @@ fun CatalogHomeScreen(
                                         sharedKey = key,
                                         sharedTransitionScope = sharedTransitionScope,
                                         animatedVisibilityScope = animatedVisibilityScope,
+                                        hideInternalCosts = hideInternalCosts,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -957,6 +976,7 @@ fun CatalogHomeScreen(
                                     sharedKey = key,
                                     sharedTransitionScope = sharedTransitionScope,
                                     animatedVisibilityScope = animatedVisibilityScope,
+                                    hideInternalCosts = hideInternalCosts,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (canManualReorder) {
@@ -1006,6 +1026,7 @@ fun CatalogHomeScreen(
                                     sharedKey = key,
                                     sharedTransitionScope = sharedTransitionScope,
                                     animatedVisibilityScope = animatedVisibilityScope,
+                                    hideInternalCosts = hideInternalCosts,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (canManualReorder) {
@@ -1058,7 +1079,7 @@ fun CatalogHomeScreen(
             val focusRequester = remember { FocusRequester() }
             val keyboardController = LocalSoftwareKeyboardController.current
             LaunchedEffect(Unit) {
-                focusRequester.requestFocus()
+                if (!restoreSearchOnEntry) focusRequester.requestFocus()
             }
             val sharedOverlayMod = if (!glass.reduceMotion && sharedTransitionScope != null) {
                 with(sharedTransitionScope) {
@@ -1374,10 +1395,12 @@ fun CatalogHomeScreen(
                                             onClick = {
                                                 onCommitQuery(activeQuery)
                                                 keyboardController?.hide()
-                                                isSearchOpen = false
                                                 onOpenProduct(product, "search_${product.id}")
                                             },
-                                            sharedKey = "search_${product.id}"
+                                            sharedKey = "search_${product.id}",
+                                            sharedTransitionScope = sharedTransitionScope,
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            hideInternalCosts = hideInternalCosts
                                         )
                                     }
                                 }
