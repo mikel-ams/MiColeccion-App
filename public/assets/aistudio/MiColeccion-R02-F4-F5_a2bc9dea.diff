@@ -1,0 +1,2198 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -16,8 +16,8 @@
+     applicationId = "com.ams.thecatalog"
+     minSdk = 24
+     targetSdk = 37
+-    versionCode = 16
+-    versionName = "2.9.0"
++    versionCode = 17
++    versionName = "2.10.0"
+ 
+     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+   }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -10,9 +10,8 @@
+         android:allowBackup="true"
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:fullBackupContent="@xml/backup_rules"
+-        android:icon="@mipmap/ic_launcher"
++        android:icon="@mipmap/cards_f4"
+         android:label="@string/app_name"
+-        android:roundIcon="@mipmap/ic_launcher_round"
+         android:supportsRtl="true"
+         android:enableOnBackInvokedCallback="true"
+         android:theme="@style/Theme.MiColeccion">
+@@ -23,11 +22,41 @@
+             android:label="@string/app_name"
+             android:windowSoftInputMode="adjustResize"
+             android:theme="@style/Theme.MiColeccion">
++        </activity>
++
++        <activity
++            android:name="com.example.IconEntryActivity"
++            android:exported="false"
++            android:taskAffinity=""
++            android:excludeFromRecents="true"
++            android:noHistory="true"
++            android:theme="@android:style/Theme.NoDisplay" />
++
++        <activity-alias
++            android:name="com.example.LauncherF4"
++            android:enabled="true"
++            android:exported="true"
++            android:icon="@mipmap/cards_f4"
++            android:label="@string/app_name"
++            android:targetActivity="com.example.IconEntryActivity">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-        </activity>
++        </activity-alias>
++
++        <activity-alias
++            android:name="com.example.LauncherF5"
++            android:enabled="false"
++            android:exported="true"
++            android:icon="@mipmap/cards_f5"
++            android:label="@string/app_name"
++            android:targetActivity="com.example.IconEntryActivity">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
+ 
+         <provider
+             android:name="androidx.core.content.FileProvider"
+diff --git a/app/src/main/java/com/example/IconEntryActivity.kt b/app/src/main/java/com/example/IconEntryActivity.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/com/example/IconEntryActivity.kt
+@@ -0,0 +1,131 @@
++package com.example
++
++import android.app.Activity
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.os.Build
++import android.os.Bundle
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.selection.selectableGroup
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.unit.dp
++
++// Only the launcher aliases are toggled. The user's task belongs to MainActivity.
++class IconEntryActivity : Activity() {
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        startActivity(Intent(this, MainActivity::class.java).apply {
++            action = Intent.ACTION_MAIN
++            addCategory(Intent.CATEGORY_LAUNCHER)
++            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
++        })
++        finish()
++    }
++}
++
++private enum class CardIcon(val label: String, val image: Int) {
++    F4("Dorado", R.drawable.cards_f4_art),
++    F5("Coral", R.drawable.cards_f5_art);
++
++    fun alias(context: Context) = ComponentName(context.packageName, "com.example.Launcher" + name)
++
++    fun active(context: Context): Boolean =
++        when (context.packageManager.getComponentEnabledSetting(alias(context))) {
++            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> this == F4
++            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
++            else -> false
++        }
++
++    fun select(context: Context) {
++        val pm = context.packageManager
++        val other = if (this == F4) F5 else F4
++        val enable = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
++        val disable = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
++        val flags = PackageManager.DONT_KILL_APP
++        if (Build.VERSION.SDK_INT >= 33) {
++            pm.setComponentEnabledSettings(listOf(
++                PackageManager.ComponentEnabledSetting(alias(context), enable, flags),
++                PackageManager.ComponentEnabledSetting(other.alias(context), disable, flags)
++            ))
++        } else {
++            val oldState = pm.getComponentEnabledSetting(alias(context))
++            pm.setComponentEnabledSetting(alias(context), enable, flags)
++            try {
++                pm.setComponentEnabledSetting(other.alias(context), disable, flags)
++            } catch (failure: RuntimeException) {
++                if (other.active(context)) {
++                    pm.setComponentEnabledSetting(alias(context), oldState, flags)
++                }
++                throw failure
++            }
++        }
++    }
++}
++
++@Composable
++internal fun LauncherIconPicker() {
++    val context = LocalContext.current.applicationContext
++    fun current() = CardIcon.entries.singleOrNull { it.active(context) }
++    var selected by remember(context) { mutableStateOf(current()) }
++    var failed by remember { mutableStateOf(false) }
++    Text("Icono de la aplicación", style = MaterialTheme.typography.titleMedium)
++    Row(
++        modifier = Modifier.fillMaxWidth().selectableGroup(),
++        horizontalArrangement = Arrangement.spacedBy(12.dp)
++    ) {
++        CardIcon.entries.forEach { item ->
++            val chosen = item == selected
++            Surface(
++                modifier = Modifier.weight(1f),
++                shape = RoundedCornerShape(if (chosen) 28.dp else 18.dp),
++                color = if (chosen) MaterialTheme.colorScheme.primaryContainer
++                    else MaterialTheme.colorScheme.surfaceContainerHigh
++            ) {
++                Column(
++                    modifier = Modifier.fillMaxWidth().selectable(
++                        selected = chosen, role = Role.RadioButton,
++                        onClick = {
++                            if (!chosen) {
++                                failed = try {
++                                    item.select(context)
++                                    current() != item
++                                } catch (_: RuntimeException) {
++                                    true
++                                }
++                                selected = current()
++                            }
++                        }
++                    ).padding(vertical = 12.dp),
++                    horizontalAlignment = Alignment.CenterHorizontally,
++                    verticalArrangement = Arrangement.spacedBy(6.dp)
++                ) {
++                    Image(painterResource(item.image), contentDescription = null,
++                        modifier = Modifier.size(80.dp).background(Color.White, CircleShape).padding(7.dp))
++                    Text(item.label, style = MaterialTheme.typography.labelLarge)
++                    RadioButton(selected = chosen, onClick = null)
++                }
++            }
++        }
++    }
++    val error = failed || selected == null
++    Text(
++        if (error) "No se pudo confirmar el icono. Vuelve a elegir una opción."
++        else "El lanzador puede tardar unos segundos en mostrar el cambio.",
++        style = MaterialTheme.typography.bodySmall,
++        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
++    )
++}
+diff --git a/app/src/main/java/com/example/MainActivity.kt b/app/src/main/java/com/example/MainActivity.kt
+--- a/app/src/main/java/com/example/MainActivity.kt
++++ b/app/src/main/java/com/example/MainActivity.kt
+@@ -2,7 +2,10 @@
+ 
+ import com.example.ui.components.ExpressiveTransitions
+ import com.example.ui.components.ExpressiveNavIcon
+-import androidx.compose.ui.res.painterResource
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.interaction.collectIsPressedAsState
++import androidx.compose.material3.LocalContentColor
++import androidx.compose.runtime.mutableIntStateOf
+ import android.content.Intent
+ import android.net.Uri
+ import android.os.Bundle
+@@ -159,13 +162,12 @@
+     val selectedIcon: ImageVector,
+     val unselectedIcon: ImageVector,
+     val testTag: String,
+-    val navDrawable: Int,
+-    val iconRotation: Float
++    val navDrawable: Int
+ ) {
+-    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog", R.drawable.nav_library_big, 8f),
+-    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse", R.drawable.nav_file_archive, -8f),
+-    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients", R.drawable.nav_users, 0f),
+-    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings", R.drawable.nav_settings, 24f)
++    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog", R.drawable.nav_library_big),
++    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse", R.drawable.nav_file_archive),
++    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients", R.drawable.nav_users),
++    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings", R.drawable.nav_settings)
+ }
+ 
+ private sealed interface SubRoute {
+@@ -633,13 +635,24 @@
+                                     Spacer(Modifier.height(16.dp))
+                                     MainTab.entries.forEach { tab ->
+                                         val selected = activeTab == tab
++                                        val railInteraction = remember { MutableInteractionSource() }
++                                        val railPressed by railInteraction.collectIsPressedAsState()
++                                        var railTapTrigger by remember { mutableIntStateOf(0) }
+                                         NavigationRailItem(
+                                             selected = selected,
+-                                            onClick = { activeTab = tab },
++                                            interactionSource = railInteraction,
++                                            onClick = {
++                                                if (selected) railTapTrigger++ else activeTab = tab
++                                            },
+                                             icon = {
+-                                                Icon(
+-                                                    painter = painterResource(tab.navDrawable),
+-                                                    contentDescription = null
++                                                ExpressiveNavIcon(
++                                                    drawable = tab.navDrawable,
++                                                    selected = selected,
++                                                    tint = LocalContentColor.current,
++                                                    reduceMotion = com.example.ui.theme.LocalGlassSettings.current.reduceMotion,
++                                                    pressed = railPressed,
++                                                    tapTrigger = railTapTrigger,
++                                                    modifier = Modifier.size(24.dp)
+                                                 )
+                                             },
+                                             label = { Text(tab.label) },
+@@ -909,13 +922,14 @@
+                                     selectedIcon = tab.selectedIcon,
+                                     unselectedIcon = tab.unselectedIcon,
+                                     testTag = tab.testTag,
+-                                    iconContent = { isSelected, tint ->
++                                    iconContent = { isSelected, tint, pressed, tapTrigger ->
+                                         ExpressiveNavIcon(
+                                             drawable = tab.navDrawable,
+                                             selected = isSelected,
+                                             tint = tint,
+                                             reduceMotion = reduceMotion,
+-                                            rotation = tab.iconRotation,
++                                            pressed = pressed,
++                                            tapTrigger = tapTrigger,
+                                             modifier = Modifier.size(24.dp)
+                                         )
+                                     }
+diff --git a/app/src/main/java/com/example/ui/components/CatalogCards.kt b/app/src/main/java/com/example/ui/components/CatalogCards.kt
+--- a/app/src/main/java/com/example/ui/components/CatalogCards.kt
++++ b/app/src/main/java/com/example/ui/components/CatalogCards.kt
+@@ -62,6 +62,7 @@
+ import com.example.ui.theme.liquidGlass
+ 
+ @OptIn(ExperimentalSharedTransitionApi::class)
++@Suppress("UNUSED_PARAMETER")
+ @Composable
+ fun Modifier.optionalSharedCardBounds(
+     key: String,
+@@ -75,8 +76,7 @@
+         this@optionalSharedCardBounds.sharedBounds(
+             sharedContentState = rememberSharedContentState(key = "card_$key"),
+             animatedVisibilityScope = animatedVisibilityScope,
+-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
+-            clipInOverlayDuringTransition = OverlayClip(clipShape)
++            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+         )
+     }
+ }
+@@ -95,7 +95,8 @@
+         this@optionalSharedImageElement.sharedElement(
+             sharedContentState = rememberSharedContentState(key = "img_$key"),
+             animatedVisibilityScope = animatedVisibilityScope,
+-            clipInOverlayDuringTransition = OverlayClip(clipShape)
++            clipInOverlayDuringTransition = OverlayClip(clipShape),
++            zIndexInOverlay = 1f
+         )
+     }
+ }
+@@ -113,7 +114,27 @@
+         this@optionalSharedTitleBounds.sharedBounds(
+             sharedContentState = rememberSharedContentState(key = "title_$key"),
+             animatedVisibilityScope = animatedVisibilityScope,
+-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
++            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
++            zIndexInOverlay = 2f
++        )
++    }
++}
++
++@OptIn(ExperimentalSharedTransitionApi::class)
++@Composable
++fun Modifier.optionalSharedPartBounds(
++    key: String?,
++    part: String,
++    sharedTransitionScope: SharedTransitionScope?,
++    animatedVisibilityScope: AnimatedVisibilityScope?
++): Modifier {
++    if (key == null || LocalGlassSettings.current.reduceMotion || sharedTransitionScope == null || animatedVisibilityScope == null) return this
++    return with(sharedTransitionScope) {
++        this@optionalSharedPartBounds.sharedBounds(
++            sharedContentState = rememberSharedContentState(key = "part_${key}_$part"),
++            animatedVisibilityScope = animatedVisibilityScope,
++            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
++            zIndexInOverlay = 2f
+         )
+     }
+ }
+@@ -232,7 +253,7 @@
+     }
+ }
+ 
+-private fun extractProductHighlights(product: Product): List<String> {
++internal fun extractProductHighlights(product: Product): List<String> {
+     val optionFeatures = product.options
+         .flatMap { it.features }
+         .map { it.trim() }
+@@ -365,6 +386,7 @@
+             modifier = Modifier
+                 .align(Alignment.TopStart)
+                 .padding(10.dp)
++                .optionalSharedPartBounds(sharedKey, "condition", sharedTransitionScope, animatedVisibilityScope)
+         )
+         Column(
+             modifier = Modifier
+@@ -392,6 +414,7 @@
+                         product.currency,
+                         prefixFrom = product.hasMultiplePrices
+                     ),
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
+                     style = PriceMonoMedium,
+                     color = Color(0xFFFFD8A6),
+                     maxLines = 1
+@@ -450,7 +473,7 @@
+                     .padding(6.dp),
+                 horizontalArrangement = Arrangement.spacedBy(4.dp)
+             ) {
+-                ConditionPill(condition = product.condition)
++                ConditionPill(condition = product.condition, modifier = Modifier.optionalSharedPartBounds(sharedKey, "condition", sharedTransitionScope, animatedVisibilityScope))
+             }
+             if (product.options.isNotEmpty()) {
+                 Surface(
+@@ -460,6 +483,7 @@
+                     modifier = Modifier
+                         .align(Alignment.BottomEnd)
+                         .padding(6.dp)
++                        .optionalSharedPartBounds(sharedKey, "options", sharedTransitionScope, animatedVisibilityScope)
+                 ) {
+                     Text(
+                         text = "${product.options.size} opc.",
+@@ -478,6 +502,7 @@
+                 product.currency,
+                 prefixFrom = product.hasMultiplePrices
+             ),
++            modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
+             style = PriceMonoLarge.copy(fontWeight = FontWeight.Bold),
+             color = MaterialTheme.colorScheme.primary,
+             maxLines = 2
+@@ -495,6 +520,7 @@
+         if (highlights.isNotEmpty()) {
+             Text(
+                 text = highlights.take(3).joinToString(" · "),
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
+                 style = MaterialTheme.typography.bodySmall,
+                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 maxLines = 2,
+@@ -503,6 +529,7 @@
+         } else if (product.description.isNotBlank()) {
+             Text(
+                 text = product.description,
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
+                 style = MaterialTheme.typography.bodySmall,
+                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 maxLines = 2,
+@@ -512,6 +539,7 @@
+         // 4. Proveedor chip con icono y precio
+         if (providerChips.isNotEmpty()) {
+             FlowRow(
++                modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                 verticalArrangement = Arrangement.spacedBy(4.dp)
+             ) {
+@@ -524,7 +552,7 @@
+                 }
+             }
+         }
+-        AvailabilityBadge(status = product.availability, compact = true)
++        AvailabilityBadge(status = product.availability, modifier = Modifier.optionalSharedPartBounds(sharedKey, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
+     }
+ }
+ 
+@@ -582,13 +610,14 @@
+                         product.currency,
+                         prefixFrom = product.hasMultiplePrices
+                     ),
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
+                     style = PriceMonoLarge.copy(
+                         fontSize = PriceMonoMedium.fontSize,
+                         fontWeight = FontWeight.Bold
+                     ),
+                     color = MaterialTheme.colorScheme.primary
+                 )
+-                AvailabilityBadge(status = product.availability, compact = true)
++                AvailabilityBadge(status = product.availability, modifier = Modifier.optionalSharedPartBounds(sharedKey, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
+             }
+             // 2. Título
+             Text(
+@@ -608,6 +637,7 @@
+             if (detailLine.isNotBlank()) {
+                 Text(
+                     text = detailLine,
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
+                     style = MaterialTheme.typography.bodySmall,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                     maxLines = 1,
+@@ -617,6 +647,7 @@
+             // 4. Proveedor chip con icono y precio
+             if (providerChips.isNotEmpty()) {
+                 FlowRow(
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                     verticalArrangement = Arrangement.spacedBy(4.dp)
+                 ) {
+@@ -683,6 +714,7 @@
+                     product.currency,
+                     prefixFrom = product.hasMultiplePrices
+                 ),
++                modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
+                 style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+                 color = MaterialTheme.colorScheme.primary,
+                 maxLines = 1
+@@ -705,6 +737,7 @@
+             if (line.isNotBlank()) {
+                 Text(
+                     text = line,
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
+                     style = MaterialTheme.typography.labelSmall,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                     maxLines = 1,
+@@ -715,12 +748,13 @@
+             if (firstProvider != null) {
+                 ProviderPriceChip(
+                     providerName = firstProvider.first,
++                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                     price = firstProvider.second,
+                     currency = product.currency
+                 )
+             }
+         }
+-        AvailabilityBadge(status = product.availability, compact = true)
++        AvailabilityBadge(status = product.availability, modifier = Modifier.optionalSharedPartBounds(sharedKey, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
+     }
+ }
+ 
+diff --git a/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt b/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt
+--- a/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt
++++ b/app/src/main/java/com/example/ui/components/ExpressiveNavIcon.kt
+@@ -2,15 +2,74 @@
+ 
+ import androidx.annotation.DrawableRes
+ import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.animateFloatAsState
+ import androidx.compose.animation.core.tween
++import androidx.compose.foundation.Canvas
+ import androidx.compose.material3.Icon
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.graphics.Path
++import androidx.compose.ui.graphics.PathMeasure
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.StrokeJoin
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.graphics.drawscope.withTransform
++import androidx.compose.ui.graphics.vector.PathParser
+ import androidx.compose.ui.res.painterResource
++import com.example.R
++
++// Exact geometry of the existing Lucide vectors (ISC/MIT; see third-party-licenses/Lucide.txt).
++// Closed accent paths get a tonal fill. The trace is internal; no icon translation, rotation or bounce.
++private data class NavGlyph(val contours: List<String>, val accentIndex: Int)
++private val navGlyphs = mapOf(
++    R.drawable.nav_library_big to NavGlyph(
++        contours = listOf(
++            "M4.0,3.0 H10.0 Q11.0,3.0 11.0,4.0 V20.0 Q11.0,21.0 10.0,21.0 H4.0 Q3.0,21.0 3.0,20.0 V4.0 Q3.0,3.0 4.0,3.0 Z",
++            "M7 3v18",
++            "M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"
++        ),
++        accentIndex = 0
++    ),
++    R.drawable.nav_file_archive to NavGlyph(
++        contours = listOf(
++            "M13.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v11.5",
++            "M14 2v5a1 1 0 0 0 1 1h5",
++            "M8 7V6",
++            "M8 12v-1",
++            "M8 18v-2",
++            "M6.0,20.0 a2.0,2.0 0 1,0 4.0,0 a2.0,2.0 0 1,0 -4.0,0 Z"
++        ),
++        accentIndex = 5
++    ),
++    R.drawable.nav_users to NavGlyph(
++        contours = listOf(
++            "M5.0,7.0 a4.0,4.0 0 1,0 8.0,0 a4.0,4.0 0 1,0 -8.0,0 Z",
++            "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",
++            "M16 3.128a4 4 0 0 1 0 7.744",
++            "M22 21v-2a4 4 0 0 0-3-3.87"
++        ),
++        accentIndex = 0
++    ),
++    R.drawable.nav_settings to NavGlyph(
++        contours = listOf(
++            "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",
++            "M9.0,12.0 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0 Z"
++        ),
++        accentIndex = 1
++    )
++)
++
++private class MeasuredContour(data: String) {
++    val path: Path = PathParser().parsePathString(data).toPath()
++    val measure = PathMeasure().apply { setPath(path, false) }
++    val segment = Path()
++}
+ 
+ @Composable
+ fun ExpressiveNavIcon(
+@@ -19,29 +78,66 @@
+     tint: Color,
+     reduceMotion: Boolean,
+     modifier: Modifier = Modifier,
+-    rotation: Float = 0f
++    pressed: Boolean = false,
++    tapTrigger: Int = 0
+ ) {
+-    val scale = remember { Animatable(1f) }
+-    val turn = remember { Animatable(0f) }
+-    LaunchedEffect(selected, reduceMotion) {
+-        scale.snapTo(1f)
+-        turn.snapTo(0f)
++    val glyph = navGlyphs[drawable]
++    if (glyph == null) {
++        Icon(painterResource(drawable), contentDescription = null, tint = tint, modifier = modifier)
++        return
++    }
++    val contours = remember(drawable) { glyph.contours.map(::MeasuredContour) }
++    val progress = remember { Animatable(1f) }
++    val fill by animateFloatAsState(
++        targetValue = if (selected) 0.22f else 0f,
++        animationSpec = tween(if (reduceMotion) 0 else 220),
++        label = "nav_accent_fill"
++    )
++    val pressStroke by animateFloatAsState(
++        targetValue = if (pressed && !reduceMotion) 2.45f else 2f,
++        animationSpec = tween(if (reduceMotion) 0 else 100),
++        label = "nav_stroke_feedback"
++    )
++    LaunchedEffect(selected, tapTrigger, reduceMotion) {
+         if (selected && !reduceMotion) {
+-            scale.animateTo(0.84f, tween(70))
+-            turn.snapTo(-rotation)
+-            scale.animateTo(1.12f, GelMotion.snappy())
+-            turn.animateTo(0f, GelMotion.snappy())
+-            scale.animateTo(1f, GelMotion.bouncy())
++            // Repeat only on selection or an explicit tap of the selected tab.
++            progress.snapTo(0f)
++            progress.animateTo(1f, tween(420, easing = LinearEasing))
++        } else {
++            progress.snapTo(1f)
+         }
+     }
+-    Icon(
+-        painter = painterResource(drawable),
+-        contentDescription = null,
+-        tint = tint,
+-        modifier = modifier.graphicsLayer {
+-            scaleX = scale.value
+-            scaleY = scale.value
+-            rotationZ = turn.value
++
++    Canvas(modifier = modifier) {
++        val fraction = if (reduceMotion || !selected) 1f else progress.value
++        val unit = size.minDimension / 24f
++        // This transform only fits the fixed 24-unit artwork into its layout box.
++        withTransform({
++            translate((size.width - 24f * unit) / 2f, (size.height - 24f * unit) / 2f)
++            scale(unit, unit, pivot = Offset.Zero)
++        }) {
++            val stroke = Stroke(width = pressStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
++            val last = (contours.lastIndex).coerceAtLeast(1).toFloat()
++            contours.forEachIndexed { index, contour ->
++                // Overlapping strokes give each symbol its own short, legible sequence.
++                val start = 0.38f * index / last
++                val reveal = ((fraction - start) / 0.62f).coerceIn(0f, 1f)
++                if (index == glyph.accentIndex && fill > 0f) {
++                    drawPath(contour.path, tint, alpha = fill * reveal)
++                }
++                // Keep a recognizable silhouette during the trace instead of hiding the icon.
++                if (reveal >= 1f) {
++                    drawPath(contour.path, tint, style = stroke)
++                } else {
++                    drawPath(contour.path, tint, alpha = 0.70f, style = stroke)
++                    if (reveal > 0f) {
++                        contour.segment.reset()
++                        if (contour.measure.getSegment(0f, contour.measure.length * reveal, contour.segment, true)) {
++                            drawPath(contour.segment, tint, style = stroke)
++                        }
++                    }
++                }
++            }
+         }
+-    )
++    }
+ }
+diff --git a/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt b/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
+--- a/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
++++ b/app/src/main/java/com/example/ui/components/FloatingBottomNavBar.kt
+@@ -3,19 +3,23 @@
+ import androidx.compose.foundation.selection.selectable
+ import androidx.compose.foundation.selection.selectableGroup
+ import androidx.compose.foundation.interaction.collectIsPressedAsState
+-import androidx.compose.animation.core.animateFloatAsState
+-import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.animation.ExitTransition
++import androidx.compose.animation.EnterTransition
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.core.FastOutSlowInEasing
+ import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.semantics.clearAndSetSemantics
+ import androidx.compose.animation.animateColorAsState
+ import androidx.compose.animation.core.animateDpAsState
+ import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+-import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.BoxWithConstraints
+-import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.fillMaxHeight
+@@ -32,9 +36,13 @@
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
++import androidx.compose.material3.ripple
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.key
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -44,10 +52,13 @@
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+ import androidx.compose.ui.platform.LocalHapticFeedback
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.Dp
++import androidx.compose.foundation.layout.Spacer
+ import com.example.ui.theme.LocalGlassSettings
+ import com.example.ui.theme.glassTopHighlight
+ import dev.chrisbanes.haze.HazeInput
+@@ -62,12 +73,12 @@
+     val selectedIcon: ImageVector,
+     val unselectedIcon: ImageVector,
+     val testTag: String,
+-    val iconContent: (@Composable (selected: Boolean, tint: Color) -> Unit)? = null
++    val iconContent: (@Composable (selected: Boolean, tint: Color, pressed: Boolean, tapTrigger: Int) -> Unit)? = null
+ )
+ 
+ /**
+  * Floating M3 Expressive bottom navigation pill with strong full-bleed Haze backdrop blur,
+- * crisp translucent crystal tint, exact-shape 2.5D top highlight, and elastic indicator.
++ * crisp translucent crystal tint, exact-shape 2.5D top highlight, and an expanding selected tab.
+  */
+ @Composable
+ fun <T> FloatingBottomNavBar(
+@@ -77,6 +88,7 @@
+     modifier: Modifier = Modifier,
+     hazeState: HazeState? = null
+ ) {
++    if (items.isEmpty()) return
+     val haptics = LocalHapticFeedback.current
+     val glass = LocalGlassSettings.current
+     val colorScheme = MaterialTheme.colorScheme
+@@ -147,12 +159,12 @@
+         modifier = modifier
+             .fillMaxWidth()
+             .windowInsetsPadding(WindowInsets.navigationBars)
+-            .padding(horizontal = 18.dp, vertical = 12.dp),
++            .padding(horizontal = 12.dp, vertical = 12.dp),
+         contentAlignment = Alignment.Center
+     ) {
+         BoxWithConstraints(
+             modifier = Modifier
+-                .widthIn(max = 460.dp)
++                .widthIn(max = 340.dp)
+                 .fillMaxWidth()
+                 .height(66.dp)
+                 .shadow(
+@@ -164,19 +176,34 @@
+                 .then(surfaceModifier)
+                 .padding(5.dp)
+         ) {
+-            val count = items.size.coerceAtLeast(1)
+-            val itemWidth = maxWidth / count
++            val count = items.size
++            val fontScale = LocalDensity.current.fontScale
++            // The inactive tabs reserve their own touch targets; only the active tab gets a label.
++            val targetLabelWidth = if (fontScale > 1.3f) 156.dp else 112.dp
++            val compactWidth = if (count > 1) {
++                minOf(
++                    60.dp,
++                    maxOf(48.dp, (maxWidth - targetLabelWidth) / (count - 1).toFloat()),
++                    maxWidth / count.toFloat()
++                )
++            } else maxWidth
++            val expandedWidth = maxWidth - compactWidth * (count - 1)
++            // All widths and the indicator use the same bounded curve, so their edges stay aligned
++            // even when the user taps another destination before the current transition finishes.
++            val widthSpec = tween<Dp>(
++                durationMillis = if (glass.reduceMotion) 0 else 240,
++                easing = FastOutSlowInEasing
++            )
+             val pillOffset by animateDpAsState(
+-                targetValue = itemWidth * selectedIndex,
+-                animationSpec = if (glass.reduceMotion) tween(0) else GelMotion.bouncy(),
++                targetValue = compactWidth * selectedIndex,
++                animationSpec = widthSpec,
+                 label = "floating_nav_pill_offset"
+             )
+ 
+-            // Elastic active pill indicator matching the FAB color and crystal reflection
+             Box(
+                 modifier = Modifier
+-                    .offset(x = pillOffset)
+-                    .width(itemWidth)
++                    .offset(x = pillOffset.coerceIn(0.dp, compactWidth * (count - 1)))
++                    .width(expandedWidth)
+                     .fillMaxHeight()
+                     .clip(CircleShape)
+                     .background(colorScheme.primary)
+@@ -196,61 +223,79 @@
+                 verticalAlignment = Alignment.CenterVertically
+             ) {
+                 items.forEachIndexed { index, item ->
+-                    val isSelected = index == selectedIndex
+-                    val tint by animateColorAsState(
+-                        targetValue = if (isSelected) colorScheme.onPrimary
+-                        else navContentUnselected.copy(alpha = 0.90f),
+-                        animationSpec = tween(if (glass.reduceMotion) 0 else 180),
+-                        label = "floating_nav_tint"
+-                    )
+-                    val interaction = remember { MutableInteractionSource() }
+-                    val pressed by interaction.collectIsPressedAsState()
+-                    val pressScale by animateFloatAsState(
+-                        targetValue = if (pressed && !glass.reduceMotion) 0.85f else 1f,
+-                        animationSpec = if (glass.reduceMotion) tween(0) else GelMotion.bouncy(),
+-                        label = "nav_press"
+-                    )
+-                    Column(
+-                        modifier = Modifier
+-                            .weight(1f)
+-                            .fillMaxHeight()
+-                            .clip(CircleShape)
+-                            .testTag(item.testTag)
+-                            .selectable(
+-                                selected = isSelected,
+-                                role = Role.Tab,
+-                                interactionSource = interaction,
+-                                indication = null,
+-                                onClick = {
+-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+-                                    if (!isSelected) onSelect(item.value)
++                    key(item.value) {
++                        val isSelected = index == selectedIndex
++                        val itemWidth by animateDpAsState(
++                            targetValue = if (isSelected) expandedWidth else compactWidth,
++                            animationSpec = widthSpec,
++                            label = "floating_nav_item_width"
++                        )
++                        val tint by animateColorAsState(
++                            targetValue = if (isSelected) colorScheme.onPrimary
++                            else navContentUnselected.copy(alpha = 0.90f),
++                            animationSpec = tween(if (glass.reduceMotion) 0 else 160),
++                            label = "floating_nav_tint"
++                        )
++                        val interaction = remember { MutableInteractionSource() }
++                        val pressed by interaction.collectIsPressedAsState()
++                        var tapTrigger by remember { mutableIntStateOf(0) }
++
++                        Box(
++                            modifier = Modifier
++                                .width(itemWidth.coerceAtLeast(0.dp))
++                                .fillMaxHeight()
++                                .clip(CircleShape)
++                                .testTag(item.testTag)
++                                .semantics { contentDescription = item.label }
++                                .selectable(
++                                    selected = isSelected,
++                                    role = Role.Tab,
++                                    interactionSource = interaction,
++                                    indication = ripple(color = tint),
++                                    onClick = {
++                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
++                                        if (isSelected) tapTrigger++ else onSelect(item.value)
++                                    }
++                                ),
++                            contentAlignment = Alignment.Center
++                        ) {
++                            Row(
++                                modifier = Modifier.padding(horizontal = 7.dp),
++                                verticalAlignment = Alignment.CenterVertically
++                            ) {
++                                val customIcon = item.iconContent
++                                if (customIcon != null) {
++                                    customIcon(isSelected, tint, pressed, tapTrigger)
++                                } else {
++                                    Icon(
++                                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
++                                        contentDescription = null,
++                                        tint = tint,
++                                        modifier = Modifier.size(24.dp)
++                                    )
+                                 }
+-                            ),
+-                        horizontalAlignment = Alignment.CenterHorizontally,
+-                        verticalArrangement = Arrangement.Center
+-                    ) {
+-                        Box(Modifier.graphicsLayer { scaleX = pressScale; scaleY = pressScale }) {
+-                        val customIcon = item.iconContent
+-                        if (customIcon != null) {
+-                            customIcon(isSelected, tint)
+-                        } else {
+-                            Icon(
+-                                imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+-                                contentDescription = null,
+-                                tint = tint,
+-                                modifier = Modifier.size(22.dp)
+-                            )
++                                AnimatedVisibility(
++                                    visible = isSelected,
++                                    enter = if (glass.reduceMotion) EnterTransition.None else
++                                        fadeIn(tween(durationMillis = 140, delayMillis = 70)),
++                                    exit = ExitTransition.None
++                                ) {
++                                    Row(verticalAlignment = Alignment.CenterVertically) {
++                                        Spacer(Modifier.width(5.dp))
++                                        Text(
++                                            text = item.label,
++                                            style = MaterialTheme.typography.labelMedium.copy(
++                                                fontWeight = FontWeight.SemiBold
++                                            ),
++                                            color = tint,
++                                            maxLines = if (fontScale > 1.3f) 2 else 1,
++                                            overflow = TextOverflow.Ellipsis,
++                                            modifier = Modifier.clearAndSetSemantics { }
++                                        )
++                                    }
++                                }
++                            }
+                         }
+-                        }
+-                        Text(
+-                            text = item.label,
+-                            style = MaterialTheme.typography.labelSmall.copy(
+-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+-                            ),
+-                            color = tint,
+-                            maxLines = 1,
+-                            overflow = TextOverflow.Ellipsis
+-                        )
+                     }
+                 }
+             }
+diff --git a/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt b/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
+--- a/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/CatalogHomeScreen.kt
+@@ -141,6 +141,7 @@
+ import com.example.ui.components.SectionHeaderRow
+ import com.example.ui.components.optionalSharedCardBounds
+ import com.example.ui.components.optionalSharedImageElement
++import com.example.ui.components.optionalSharedPartBounds
+ import com.example.ui.components.optionalSharedTitleBounds
+ import com.example.ui.theme.LocalGlassSettings
+ import com.example.ui.theme.PriceMonoMedium
+@@ -770,11 +771,12 @@
+                                                 suggestion.product.currency,
+                                                 prefixFrom = suggestion.product.hasMultiplePrices
+                                             ),
++                                            modifier = Modifier.optionalSharedPartBounds(key, "price", sharedTransitionScope, animatedVisibilityScope),
+                                             style = PriceMonoMedium,
+                                             color = MaterialTheme.colorScheme.onSurface
+                                         )
+                                     }
+-                                    AvailabilityBadge(status = suggestion.product.availability, compact = true)
++                                    AvailabilityBadge(status = suggestion.product.availability, modifier = Modifier.optionalSharedPartBounds(key, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
+                                 }
+                             }
+                         }
+diff --git a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+--- a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+@@ -40,6 +40,7 @@
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.asPaddingValues
++import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+@@ -104,6 +105,11 @@
+ import androidx.compose.material3.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.ModalBottomSheet
++import androidx.compose.material3.rememberModalBottomSheetState
++import com.example.ui.components.optionalSharedPartBounds
++import com.example.ui.components.rememberExpressiveSheetClose
+ import androidx.compose.material3.FilledTonalButton
+ import androidx.compose.material3.FloatingActionButtonDefaults
+ import androidx.compose.material3.Icon
+@@ -289,6 +295,7 @@
+     var isFabExpanded by remember { mutableStateOf(true) }
+     var activeModal by remember { mutableStateOf<ClientsModalState>(ClientsModalState.None) }
+     var showServiceCostsDialog by remember { mutableStateOf(false) }
++    var showServiceLinks by remember { mutableStateOf(false) }
+ 
+     var isSearchOpen by remember { mutableStateOf(false) }
+     var searchOriginIsHeader by remember { mutableStateOf(false) }
+@@ -784,6 +791,7 @@
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onCopy = { viewModel.copyMessageFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -797,6 +805,7 @@
+                                 onOpenDetail = openDetail,
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -810,6 +819,7 @@
+                                 onOpenDetail = openDetail,
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -872,6 +882,7 @@
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onCopy = { viewModel.copyMessageFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -885,6 +896,7 @@
+                                 onOpenDetail = openDetail,
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -898,6 +910,7 @@
+                                 onOpenDetail = openDetail,
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -960,6 +973,7 @@
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onCopy = { viewModel.copyMessageFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -973,6 +987,7 @@
+                                 onOpenDetail = openDetail,
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -986,6 +1001,7 @@
+                                 onOpenDetail = openDetail,
+                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                 onRegisterPayment = openPaymentDialog,
++                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                 modifier = Modifier
+                                     .padding(horizontal = 16.dp)
+                                     .then(sharedMod)
+@@ -1080,6 +1096,12 @@
+                     }
+                 },
+                 actions = {
++                    IconButton(
++                        onClick = { showServiceLinks = true },
++                        modifier = Modifier.testTag("clients_service_links_button")
++                    ) {
++                        Icon(Icons.Rounded.Link, contentDescription = "Configurar vínculos de servicios")
++                    }
+                     AnimatedContent(
+                         targetState = showSearchInHeader,
+                         transitionSpec = {
+@@ -1352,8 +1374,7 @@
+                             Modifier.sharedBounds(
+                                 sharedContentState = rememberSharedContentState(key = "client_card_${detailTarget.stableKey}"),
+                                 animatedVisibilityScope = this@AnimatedContent,
+-                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+-                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp))
++                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                             )
+                         }
+                     } else {
+@@ -1393,7 +1414,8 @@
+                             paymentDateDraft = SubscriptionDateParser.formatDdMmYyyy(uiState.today)
+                             paymentDateError = null
+                         },
+-                        cardModifier = cardSharedMod
++                        cardModifier = cardSharedMod,
++                        partModifier = { part -> Modifier.optionalSharedPartBounds("client_${detailTarget.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) }
+                     )
+                 }
+ 
+@@ -1406,8 +1428,7 @@
+                             Modifier.sharedBounds(
+                                 sharedContentState = rememberSharedContentState(key = "clients_new_client_fab"),
+                                 animatedVisibilityScope = this@AnimatedContent,
+-                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+-                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp))
++                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                             )
+                         }
+                     } else {
+@@ -1448,8 +1469,7 @@
+                             Modifier.sharedBounds(
+                                 sharedContentState = rememberSharedContentState(key = "clients_status_modal_${modalState.initialTab.name}"),
+                                 animatedVisibilityScope = this@AnimatedContent,
+-                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+-                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp))
++                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                             )
+                         }
+                     } else {
+@@ -1501,7 +1521,26 @@
+             onDeleteCost = { name -> viewModel.removeServiceCost(context, name) },
+             onSaveLink = { name, productId -> viewModel.saveServiceProductLink(context, name, productId) },
+             onRemoveLink = { name -> viewModel.removeServiceProductLink(context, name) },
++            onOpenLinks = { showServiceCostsDialog = false; showServiceLinks = true },
+             onDismiss = { showServiceCostsDialog = false }
++        )
++    }
++
++    if (showServiceLinks) {
++        ServiceLinksSheet(
++            serviceNames = uiState.allEntries.map { it.service } + uiState.serviceCosts.map { it.serviceName } +
++                uiState.serviceProductLinks.map { it.serviceName },
++            links = uiState.serviceProductLinks,
++            eligibleProducts = eligibleServiceProducts,
++            onSave = { service, productId ->
++                // Reconfirming the same product must not discard an existing price override.
++                val previous = uiState.serviceProductLinks.firstOrNull {
++                    it.normalizedKey == normalizeServiceKey(service) && it.productId == productId
++                }
++                viewModel.saveServiceProductLink(context, service, productId, previous?.overridePriceUsd)
++            },
++            onRemove = { viewModel.removeServiceProductLink(context, it) },
++            onDismiss = { showServiceLinks = false }
+         )
+     }
+ 
+@@ -2093,7 +2132,8 @@
+     onOpenDetail: () -> Unit,
+     onWhatsApp: () -> Unit,
+     onRegisterPayment: () -> Unit,
+-    modifier: Modifier = Modifier
++    modifier: Modifier = Modifier,
++    partModifier: @Composable (String) -> Modifier = { Modifier }
+ ) {
+     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
+     val totalCup = SubscriptionPricing.totalCup(entry.amountUsd, entry.kind, baseRateCup, clientSurchargeCup)
+@@ -2123,9 +2163,9 @@
+                     color = MaterialTheme.colorScheme.onSurface,
+                     maxLines = 1,
+                     overflow = TextOverflow.Ellipsis,
+-                    modifier = Modifier.weight(1f, fill = false)
++                    modifier = Modifier.weight(1f, fill = false).then(partModifier("name"))
+                 )
+-                Surface(color = badgeBg, shape = CircleShape) {
++                Surface(color = badgeBg, shape = CircleShape, modifier = partModifier("status")) {
+                     Row(
+                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                         verticalAlignment = Alignment.CenterVertically,
+@@ -2204,7 +2244,8 @@
+     onOpenDetail: () -> Unit,
+     onWhatsApp: () -> Unit,
+     onRegisterPayment: () -> Unit,
+-    modifier: Modifier = Modifier
++    modifier: Modifier = Modifier,
++    partModifier: @Composable (String) -> Modifier = { Modifier }
+ ) {
+     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
+     val totalCup = SubscriptionPricing.totalCup(entry.amountUsd, entry.kind, baseRateCup, clientSurchargeCup)
+@@ -2226,12 +2267,13 @@
+         ) {
+             Text(
+                 text = entry.clientName.ifBlank { entry.service },
++                modifier = partModifier("name"),
+                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                 color = MaterialTheme.colorScheme.onSurface,
+                 maxLines = 1,
+                 overflow = TextOverflow.Ellipsis
+             )
+-            Surface(color = badgeBg, shape = CircleShape) {
++            Surface(color = badgeBg, shape = CircleShape, modifier = partModifier("status")) {
+                 Row(
+                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                     verticalAlignment = Alignment.CenterVertically,
+@@ -2255,12 +2297,14 @@
+         Column(horizontalAlignment = Alignment.End) {
+             Text(
+                 text = SubscriptionPricing.formatUsd(entry.amountUsd),
++                modifier = partModifier("usd"),
+                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                 color = MaterialTheme.colorScheme.onSurface
+             )
+             if (totalCup != null) {
+                 Text(
+                     text = SubscriptionPricing.formatCup(totalCup),
++                    modifier = partModifier("cup"),
+                     style = MaterialTheme.typography.labelSmall,
+                     color = MaterialTheme.colorScheme.primary
+                 )
+@@ -2307,7 +2351,8 @@
+     onWhatsApp: () -> Unit,
+     onCopy: () -> Unit,
+     onRegisterPayment: () -> Unit,
+-    modifier: Modifier = Modifier
++    modifier: Modifier = Modifier,
++    partModifier: @Composable (String) -> Modifier = { Modifier }
+ ) {
+     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
+ 
+@@ -2332,6 +2377,7 @@
+             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                 Text(
+                     text = entry.clientName.ifBlank { entry.service },
++                    modifier = partModifier("name"),
+                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                     color = MaterialTheme.colorScheme.onSurface,
+                     maxLines = 1,
+@@ -2339,6 +2385,7 @@
+                 )
+                 Text(
+                     text = entry.service.ifBlank { "Suscripción" },
++                    modifier = partModifier("service"),
+                     style = MaterialTheme.typography.bodySmall,
+                     color = MaterialTheme.colorScheme.primary,
+                     maxLines = 1,
+@@ -2348,6 +2395,7 @@
+             Spacer(Modifier.width(8.dp))
+             Surface(
+                 color = badgeBg,
++                modifier = partModifier("status"),
+                 shape = CircleShape
+             ) {
+                 Row(
+@@ -2374,6 +2422,7 @@
+             if (entry.accountEmail.isNotBlank()) {
+                 Text(
+                     text = entry.accountEmail,
++                    modifier = partModifier("email"),
+                     style = TechMonoStyle,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                     maxLines = 1,
+@@ -2409,6 +2458,7 @@
+                 Column {
+                     Text(
+                         text = SubscriptionPricing.formatUsd(entry.amountUsd),
++                        modifier = partModifier("usd"),
+                         style = PriceMonoMedium,
+                         color = MaterialTheme.colorScheme.onSurface
+                     )
+@@ -2424,6 +2474,7 @@
+                 }
+                 Text(
+                     text = SubscriptionPricing.formatCup(totalCup),
++                    modifier = partModifier("cup"),
+                     style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+                     color = MaterialTheme.colorScheme.primary
+                 )
+@@ -2487,7 +2538,8 @@
+     onSendInvoice: () -> Unit,
+     onCopyMessage: () -> Unit,
+     onRegisterPayment: () -> Unit,
+-    cardModifier: Modifier = Modifier
++    cardModifier: Modifier = Modifier,
++    partModifier: @Composable (String) -> Modifier = { Modifier }
+ ) {
+     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
+     val appliedRate = SubscriptionPricing.applicableRateCup(entry.kind, baseRateCup, clientSurchargeCup)
+@@ -2562,11 +2614,13 @@
+                     }
+                     Text(
+                         text = entry.clientName.ifBlank { entry.service },
++                        modifier = partModifier("name"),
+                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                         color = MaterialTheme.colorScheme.onSurface
+                     )
+                     Text(
+                         text = entry.service.ifBlank { "Suscripción" },
++                        modifier = partModifier("service"),
+                         style = MaterialTheme.typography.titleSmall,
+                         color = MaterialTheme.colorScheme.primary
+                     )
+@@ -2609,7 +2663,7 @@
+                 }
+             }
+ 
+-            Surface(color = badgeBg, shape = CircleShape) {
++            Surface(color = badgeBg, shape = CircleShape, modifier = partModifier("status")) {
+                 Row(
+                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                     verticalAlignment = Alignment.CenterVertically,
+@@ -2674,6 +2728,7 @@
+                             )
+                             Text(
+                                 text = entry.accountEmail,
++                                modifier = partModifier("email"),
+                                 style = TechMonoStyle,
+                                 color = MaterialTheme.colorScheme.onSurface
+                             )
+@@ -2697,6 +2752,7 @@
+                     Column {
+                         Text(
+                             text = SubscriptionPricing.formatUsd(entry.amountUsd),
++                            modifier = partModifier("usd"),
+                             style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+                             color = MaterialTheme.colorScheme.onSurface
+                         )
+@@ -2712,6 +2768,7 @@
+                     }
+                     Text(
+                         text = SubscriptionPricing.formatCupSpaceSeparated(totalCup),
++                        modifier = partModifier("cup"),
+                         style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+                         color = MaterialTheme.colorScheme.primary
+                     )
+@@ -2820,6 +2877,7 @@
+     onDeleteCost: (String) -> Unit,
+     onSaveLink: (String, String) -> Unit,
+     onRemoveLink: (String) -> Unit,
++    onOpenLinks: () -> Unit,
+     onDismiss: () -> Unit
+ ) {
+     var serviceNameDraft by remember { mutableStateOf("") }
+@@ -2852,6 +2910,14 @@
+                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                 )
+ 
++                FilledTonalButton(
++                    onClick = onOpenLinks,
++                    modifier = Modifier.fillMaxWidth()
++                ) {
++                    Icon(Icons.Rounded.Link, contentDescription = null)
++                    Spacer(Modifier.width(8.dp))
++                    Text("Configurar vínculos de servicios")
++                }
+                 OutlinedTextField(
+                     value = serviceNameDraft,
+                     onValueChange = {
+@@ -3124,3 +3190,217 @@
+     )
+ }
+ 
++
++/** Review explicit links independently of provider costs; suggestions are not persisted until confirmed. */
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++private fun ServiceLinksSheet(
++    serviceNames: List<String>,
++    links: List<ServiceProductLink>,
++    eligibleProducts: List<EligibleServiceProduct>,
++    onSave: (String, String) -> Unit,
++    onRemove: (String) -> Unit,
++    onDismiss: () -> Unit
++) {
++    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
++    val closeSheet = rememberExpressiveSheetClose(sheetState)
++    val names = remember(serviceNames) {
++        serviceNames.map { it.trim() }.filter { it.isNotBlank() }
++            .distinctBy(::normalizeServiceKey).sortedBy(::normalizeServiceKey)
++    }
++    val byId = remember(eligibleProducts) { eligibleProducts.associateBy { it.product.id } }
++    val byService = remember(links) { links.associateBy { it.normalizedKey } }
++    var query by remember { mutableStateOf("") }
++    var selectedService by remember { mutableStateOf<String?>(null) }
++    var draftProduct by remember { mutableStateOf<String?>(null) }
++    var productQuery by remember { mutableStateOf("") }
++    var confirmRemoval by remember { mutableStateOf(false) }
++
++    val service = selectedService
++    val manual = service?.let { byService[normalizeServiceKey(it)] }
++    val confirmed = names.count { byService[normalizeServiceKey(it)]?.productId?.let { id -> id in byId } == true }
++    val visibleNames = names.filter { normalizeServiceKey(it).contains(normalizeServiceKey(query)) }
++    val visibleProducts = eligibleProducts.filter {
++        normalizeServiceKey(it.product.name + " " + it.groupPath).contains(normalizeServiceKey(productQuery))
++    }
++
++    BackHandler(enabled = service != null) {
++        selectedService = null
++        confirmRemoval = false
++    }
++
++    ModalBottomSheet(
++        onDismissRequest = onDismiss,
++        sheetState = sheetState,
++        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
++        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
++    ) {
++        Column(
++            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 20.dp),
++            verticalArrangement = Arrangement.spacedBy(10.dp)
++        ) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                if (service != null) {
++                    IconButton(onClick = { selectedService = null; confirmRemoval = false }) {
++                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver a servicios")
++                    }
++                }
++                Column(Modifier.weight(1f)) {
++                    Text(service ?: "Vínculos de servicios", style = MaterialTheme.typography.headlineSmall)
++                    Text(
++                        if (service == null) "$confirmed de ${names.size} confirmados" else "Elige el producto del catálogo y confirma el vínculo.",
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant
++                    )
++                }
++                IconButton(onClick = { closeSheet(onDismiss) }) {
++                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar configuración")
++                }
++            }
++
++            if (service == null) {
++                OutlinedTextField(
++                    value = query,
++                    onValueChange = { query = it },
++                    label = { Text("Buscar servicio") },
++                    singleLine = true,
++                    modifier = Modifier.fillMaxWidth()
++                )
++                LazyColumn(
++                    modifier = Modifier.weight(1f),
++                    verticalArrangement = Arrangement.spacedBy(7.dp),
++                    contentPadding = PaddingValues(bottom = 24.dp)
++                ) {
++                    if (visibleNames.isEmpty()) {
++                        item { Text(if (names.isEmpty()) "Aún no hay servicios registrados." else "No hay coincidencias.") }
++                    }
++                    items(visibleNames, key = { normalizeServiceKey(it) }) { name ->
++                        val link = byService[normalizeServiceKey(name)]
++                        val linkedProduct = link?.let { byId[it.productId] }
++                        val suggestion = if (link == null) ServiceProductMatcher.autoMatch(name, eligibleProducts) else null
++                        val status = when {
++                            linkedProduct != null -> "Confirmado"
++                            link != null -> "Revisar: producto no disponible"
++                            suggestion != null -> "Sugerencia sin confirmar"
++                            else -> "Sin vínculo"
++                        }
++                        Surface(
++                            onClick = {
++                                selectedService = name
++                                draftProduct = linkedProduct?.product?.id ?: suggestion?.product?.id
++                                productQuery = ""
++                                confirmRemoval = false
++                            },
++                            color = if (linkedProduct != null) MaterialTheme.colorScheme.primaryContainer
++                            else MaterialTheme.colorScheme.surfaceContainerHigh,
++                            shape = RoundedCornerShape(22.dp),
++                            modifier = Modifier.fillMaxWidth()
++                        ) {
++                            Row(
++                                modifier = Modifier.padding(14.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                                horizontalArrangement = Arrangement.spacedBy(10.dp)
++                            ) {
++                                Icon(
++                                    if (linkedProduct != null) Icons.Rounded.CheckCircle else Icons.Rounded.Link,
++                                    contentDescription = null
++                                )
++                                Column(Modifier.weight(1f)) {
++                                    Text(name, style = MaterialTheme.typography.titleMedium)
++                                    Text(status, style = MaterialTheme.typography.labelMedium,
++                                        color = if (link != null && linkedProduct == null) MaterialTheme.colorScheme.error
++                                        else MaterialTheme.colorScheme.onSurfaceVariant)
++                                    (linkedProduct ?: suggestion)?.let { match ->
++                                        Text(match.product.name + " · " + match.groupPath, style = MaterialTheme.typography.bodySmall)
++                                    }
++                                }
++                                Icon(Icons.Rounded.Edit, contentDescription = null)
++                            }
++                        }
++                    }
++                }
++            } else {
++                if (manual != null && byId[manual.productId] == null) {
++                    Text("El producto vinculado ya no está disponible en los grupos admitidos. Selecciona otro o elimina el vínculo.",
++                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
++                }
++                OutlinedTextField(
++                    value = productQuery,
++                    onValueChange = { productQuery = it },
++                    label = { Text("Buscar producto o grupo") },
++                    singleLine = true,
++                    modifier = Modifier.fillMaxWidth()
++                )
++                draftProduct?.let { id ->
++                    byId[id]?.let { chosen ->
++                        Text("Selección: ${chosen.product.name}", style = MaterialTheme.typography.titleSmall,
++                            color = MaterialTheme.colorScheme.primary)
++                        Text(chosen.groupPath, style = MaterialTheme.typography.bodySmall)
++                    }
++                }
++                LazyColumn(
++                    modifier = Modifier.weight(1f),
++                    verticalArrangement = Arrangement.spacedBy(7.dp)
++                ) {
++                    if (visibleProducts.isEmpty()) {
++                        item {
++                            Text(if (eligibleProducts.isEmpty()) "No hay productos en Cuentas, Streaming o sus subgrupos." else "No hay coincidencias.")
++                        }
++                    }
++                    items(visibleProducts, key = { it.product.id }) { candidate ->
++                        val active = draftProduct == candidate.product.id
++                        Surface(
++                            onClick = { draftProduct = candidate.product.id; confirmRemoval = false },
++                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
++                            shape = RoundedCornerShape(if (active) 24.dp else 14.dp),
++                            modifier = Modifier.fillMaxWidth()
++                        ) {
++                            Row(
++                                Modifier.padding(12.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                                horizontalArrangement = Arrangement.spacedBy(10.dp)
++                            ) {
++                                androidx.compose.material3.RadioButton(selected = active, onClick = null)
++                                Column(Modifier.weight(1f)) {
++                                    Text(candidate.product.name, style = MaterialTheme.typography.titleMedium)
++                                    Text(candidate.groupPath, style = MaterialTheme.typography.bodySmall)
++                                    Text(
++                                        com.example.domain.logic.PriceFormatter.format(candidate.product.displayPrice, candidate.product.currency),
++                                        style = MaterialTheme.typography.labelMedium
++                                    )
++                                }
++                            }
++                        }
++                    }
++                }
++                if (confirmRemoval) {
++                    Text("¿Eliminar el vínculo manual de $service? Las sugerencias automáticas seguirán disponibles.",
++                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        OutlinedButton(onClick = { confirmRemoval = false }, modifier = Modifier.weight(1f)) { Text("Cancelar") }
++                        Button(onClick = { onRemove(service); selectedService = null; confirmRemoval = false },
++                            modifier = Modifier.weight(1f)) { Text("Eliminar") }
++                    }
++                } else {
++                    Button(
++                        onClick = {
++                            val id = draftProduct
++                            if (id != null && id in byId) {
++                                onSave(service, id)
++                                selectedService = null
++                            }
++                        },
++                        enabled = draftProduct?.let { it in byId } == true,
++                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("service_link_confirm")
++                    ) { Text("Confirmar vínculo") }
++                    if (manual != null) {
++                        TextButton(onClick = { confirmRemoval = true }, modifier = Modifier.fillMaxWidth()) {
++                            Text("Quitar vínculo manual", color = MaterialTheme.colorScheme.error)
++                        }
++                    }
++                }
++            }
++            Spacer(Modifier.height(12.dp))
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt b/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
+--- a/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
+@@ -124,6 +124,8 @@
+ import com.example.ui.components.ProgressiveBottomBlurBand
+ import com.example.ui.components.ProviderPriceChip
+ import com.example.ui.components.SegmentedSlider
++import com.example.ui.components.optionalSharedPartBounds
++import com.example.ui.components.extractProductHighlights
+ import com.example.ui.components.optionalSharedCardBounds
+ import com.example.ui.components.optionalSharedImageElement
+ import com.example.ui.components.optionalSharedTitleBounds
+@@ -169,6 +171,7 @@
+     val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+     val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
+     val edgeBg = MaterialTheme.colorScheme.background
++    val galleryImages = remember(product.images) { product.images.sortedBy { it.sortOrder } }
+ 
+     val rootCardMod = if (sharedSourceKey != null) {
+         Modifier
+@@ -178,7 +181,7 @@
+         Modifier.fillMaxSize()
+     }
+ 
+-    Box(modifier = rootCardMod) {
++    Box(modifier = rootCardMod.background(edgeBg)) {
+         Column(
+             modifier = Modifier
+                 .fillMaxSize()
+@@ -190,8 +193,8 @@
+         ) {
+             // Expressive M3 Centered Hero Carousel for multi-image gallery
+             val heroShape = RoundedCornerShape(26.dp)
+-            if (product.images.size > 1) {
+-                val galleryState = rememberCarouselState { product.images.size }
++            if (galleryImages.size > 1) {
++                val galleryState = rememberCarouselState { galleryImages.size }
+                 HorizontalCenteredHeroCarousel(
+                     state = galleryState,
+                     itemSpacing = 10.dp,
+@@ -200,7 +203,7 @@
+                         .fillMaxWidth()
+                         .height(268.dp)
+                 ) { index ->
+-                    val img = product.images[index]
++                    val img = galleryImages[index]
+                     val imgMod = if (index == 0 && sharedSourceKey != null) {
+                         Modifier
+                             .fillMaxSize()
+@@ -247,8 +250,8 @@
+                 verticalAlignment = Alignment.CenterVertically,
+                 horizontalArrangement = Arrangement.spacedBy(8.dp)
+             ) {
+-                ConditionPill(product.condition)
+-                AvailabilityBadge(product.availability)
++                ConditionPill(product.condition, modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "condition", sharedTransitionScope, animatedVisibilityScope))
++                AvailabilityBadge(product.availability, modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "availability", sharedTransitionScope, animatedVisibilityScope))
+                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape) {
+                     Text(
+                         text = product.modality.label,
+@@ -265,6 +268,7 @@
+                     product.currency,
+                     prefixFrom = product.hasMultiplePrices
+                 ),
++                modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "price", sharedTransitionScope, animatedVisibilityScope),
+                 style = PriceMonoLarge.copy(fontSize = PriceMonoLarge.fontSize * 1.15f),
+                 color = MaterialTheme.colorScheme.primary
+             )
+@@ -280,9 +284,19 @@
+                 }
+             )
+ 
++            val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
++            if (highlights.isNotEmpty()) {
++                Text(
++                    text = highlights.joinToString(" · "),
++                    modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "summary", sharedTransitionScope, animatedVisibilityScope),
++                    style = MaterialTheme.typography.bodyMedium,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant
++                )
++            }
+             if (product.description.isNotBlank()) {
+                 Text(
+                     text = product.description,
++                    modifier = if (highlights.isEmpty()) Modifier.optionalSharedPartBounds(sharedSourceKey, "summary", sharedTransitionScope, animatedVisibilityScope) else Modifier,
+                     style = MaterialTheme.typography.bodyLarge,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                 )
+@@ -342,10 +356,19 @@
+ 
+             if (product.modality != CommercialModality.SINGLE_PRICE && product.options.isNotEmpty()) {
+                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Text(
+-                        text = if (product.modality == CommercialModality.PLANS) "Planes / Perfiles" else "Variantes",
+-                        style = MaterialTheme.typography.titleMedium
+-                    )
++                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Text(
++                            text = if (product.modality == CommercialModality.PLANS) "Planes / Perfiles" else "Variantes",
++                            style = MaterialTheme.typography.titleMedium
++                        )
++                        Surface(
++                            modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "options", sharedTransitionScope, animatedVisibilityScope),
++                            color = MaterialTheme.colorScheme.secondaryContainer,
++                            shape = CircleShape
++                        ) {
++                            Text("${product.options.size} opc.", modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall)
++                        }
++                    }
+                     product.options.forEach { opt ->
+                         Column(
+                             modifier = Modifier
+@@ -387,6 +410,7 @@
+                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                     Text("Proveedores", style = MaterialTheme.typography.titleMedium)
+                     FlowRow(
++                        modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                         verticalArrangement = Arrangement.spacedBy(8.dp)
+                     ) {
+diff --git a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+--- a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+@@ -3,6 +3,8 @@
+ import android.Manifest
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.animation.AnimatedContent
++import androidx.compose.animation.AnimatedVisibilityScope
++import androidx.compose.animation.SharedTransitionScope
+ import androidx.compose.animation.ExperimentalSharedTransitionApi
+ import androidx.compose.animation.SharedTransitionLayout
+ import androidx.compose.animation.SizeTransform
+@@ -12,6 +14,8 @@
+ import androidx.compose.material.icons.rounded.Palette
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import com.example.ui.components.ExpressiveTransitions
++import androidx.compose.ui.graphics.vector.ImageVector
++import com.example.ui.components.optionalSharedPartBounds
+ import com.example.ui.components.optionalSharedCardBounds
+ import com.example.ui.theme.LocalGlassSettings
+ import android.app.Activity
+@@ -264,6 +268,7 @@
+         Triple("services", "Gestión y Suscripciones", Icons.Rounded.People),
+         Triple("diagnostics", "Diagnóstico local", Icons.Rounded.Memory)
+     )
++    val menuScrollState = rememberScrollState()
+     BackHandler(enabled = activeSection != null) { activeSection = null }
+ 
+     Box(modifier = Modifier.fillMaxSize()) {
+@@ -276,7 +281,7 @@
+                 },
+                 label = "settings_shared_sections"
+             ) { section ->
+-                val scrollState = rememberScrollState()
++                val scrollState = if (section == null) menuScrollState else rememberScrollState()
+                 val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
+                 if (section == activeSection) ReportBottomBlurVisibility("SETTINGS", bottomBlurVisibility)
+                 Column(
+@@ -314,11 +319,9 @@
+                                     verticalAlignment = Alignment.CenterVertically,
+                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                 ) {
+-                                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+-                                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
+-                                            modifier = Modifier.padding(12.dp).size(24.dp))
+-                                    }
+-                                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
++                                    SettingSectionIcon(id, icon, this@SharedTransitionLayout, this@AnimatedContent)
++                                    Text(title, style = MaterialTheme.typography.titleMedium,
++                                        modifier = Modifier.weight(1f).optionalSharedPartBounds("settings_$id", "heading", this@SharedTransitionLayout, this@AnimatedContent))
+                                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                 }
+                             }
+@@ -330,11 +333,12 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_appearance", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+-                Text("Apariencia y accesibilidad", style = MaterialTheme.typography.titleLarge)
++                SettingSectionHeading("appearance", "Apariencia y accesibilidad", Icons.Rounded.Palette, this@SharedTransitionLayout, this@AnimatedContent)
++                com.example.LauncherIconPicker()
+                 SegmentedSlider(
+                     options = ThemeMode.entries,
+                     selected = prefs.themeMode,
+@@ -465,15 +469,12 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_folder", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+                 val hasFolder = !prefs.workspaceFolderUri.isNullOrBlank()
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+-                    Text("Carpeta de trabajo", style = MaterialTheme.typography.titleLarge)
+-                }
++                SettingSectionHeading("folder", "Carpeta de trabajo", Icons.Rounded.FolderOpen, this@SharedTransitionLayout, this@AnimatedContent)
+                 Text(
+                     text = if (hasFolder) {
+                         "Vinculada: ${prefs.workspaceFolderName ?: "Carpeta seleccionada"}"
+@@ -550,14 +551,11 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_backup", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Icon(Icons.Rounded.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+-                    Text("Datos y respaldo ZIP", style = MaterialTheme.typography.titleLarge)
+-                }
++                SettingSectionHeading("backup", "Datos y respaldo ZIP", Icons.Rounded.FolderZip, this@SharedTransitionLayout, this@AnimatedContent)
+                 Text(
+                     "Compatible con la estructura datos/ v1.13.3 (config JSON, fichas .md e imágenes WebP).",
+                     style = MaterialTheme.typography.bodySmall,
+@@ -592,14 +590,11 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_gemini", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+-                    Text("Gemini IA y bóveda biométrica", style = MaterialTheme.typography.titleLarge)
+-                }
++                SettingSectionHeading("gemini", "Gemini IA y bóveda biométrica", Icons.Rounded.AutoAwesome, this@SharedTransitionLayout, this@AnimatedContent)
+                 Text(
+                     "Opcional. Tu API key se cifra localmente con Android Keystore (AES-256-GCM) y queda excluida de copias en la nube. Palette API funciona siempre offline.",
+                     style = MaterialTheme.typography.bodySmall,
+@@ -769,14 +764,11 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_groups", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Icon(Icons.Rounded.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+-                    Text("Grupos y orden", style = MaterialTheme.typography.titleLarge)
+-                }
++                SettingSectionHeading("groups", "Grupos y subgrupos", Icons.Rounded.Groups, this@SharedTransitionLayout, this@AnimatedContent)
+                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                     OutlinedTextField(
+                         value = newGroupInput,
+@@ -958,14 +950,11 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_providers", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+-                    Text("Proveedores", style = MaterialTheme.typography.titleLarge)
+-                }
++                SettingSectionHeading("providers", "Proveedores", Icons.Rounded.Storefront, this@SharedTransitionLayout, this@AnimatedContent)
+                 OutlinedTextField(
+                     value = newProviderInput,
+                     onValueChange = { newProviderInput = it },
+@@ -1019,14 +1008,11 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_services", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Icon(Icons.Rounded.People, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+-                    Text("Gestión y Suscripciones", style = MaterialTheme.typography.titleLarge)
+-                }
++                SettingSectionHeading("services", "Gestión y Suscripciones", Icons.Rounded.People, this@SharedTransitionLayout, this@AnimatedContent)
+                 Text(
+                     text = "Conecta tu cuenta de Google para acceder directamente a la pestaña Subscriptores. Al registrar pagos solo se modifica la columna D (la fórmula de la columna E queda intacta).",
+                     style = MaterialTheme.typography.bodySmall,
+@@ -1369,7 +1355,7 @@
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .optionalSharedCardBounds("settings_diagnostics", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
+-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
++                    .liquidGlass(shape = RoundedCornerShape(24.dp))
+                     .padding(16.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+@@ -1378,9 +1364,8 @@
+                     verticalAlignment = Alignment.CenterVertically,
+                     horizontalArrangement = Arrangement.SpaceBetween
+                 ) {
+-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+-                        Text("Diagnóstico local", style = MaterialTheme.typography.titleLarge)
++                    Box(Modifier.weight(1f)) {
++                        SettingSectionHeading("diagnostics", "Diagnóstico local", Icons.Rounded.Memory, this@SharedTransitionLayout, this@AnimatedContent)
+                     }
+                     IconButton(
+                         enabled = !isDiagnosticsBusy,
+@@ -1491,6 +1476,40 @@
+     }
+ }
+ 
++@OptIn(ExperimentalSharedTransitionApi::class)
++@Composable
++private fun SettingSectionIcon(
++    id: String,
++    icon: ImageVector,
++    sharedScope: SharedTransitionScope,
++    visibilityScope: AnimatedVisibilityScope
++) {
++    Surface(
++        shape = RoundedCornerShape(16.dp),
++        color = MaterialTheme.colorScheme.primaryContainer,
++        modifier = Modifier.optionalSharedPartBounds("settings_$id", "icon", sharedScope, visibilityScope)
++    ) {
++        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
++            modifier = Modifier.padding(12.dp).size(24.dp))
++    }
++}
++
++@OptIn(ExperimentalSharedTransitionApi::class)
++@Composable
++private fun SettingSectionHeading(
++    id: String,
++    title: String,
++    icon: ImageVector,
++    sharedScope: SharedTransitionScope,
++    visibilityScope: AnimatedVisibilityScope
++) {
++    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++        SettingSectionIcon(id, icon, sharedScope, visibilityScope)
++        Text(title, style = MaterialTheme.typography.titleLarge,
++            modifier = Modifier.optionalSharedPartBounds("settings_$id", "heading", sharedScope, visibilityScope))
++    }
++}
++
+ @Composable
+ private fun SettingSwitchRow(
+     title: String,
+diff --git a/app/src/main/res/drawable/cards_f4_art.xml b/app/src/main/res/drawable/cards_f4_art.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/drawable/cards_f4_art.xml
+@@ -0,0 +1,113 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="128" android:viewportHeight="128">
++<group android:translateX="0" android:translateY="0">
++    <path android:fillColor="#FFF7A3" android:fillAlpha="1.0000" android:pathData="M60,12 H100 a18,18 0 0 1 18,18 V78 a18,18 0 0 1 -18,18 H60 a18,18 0 0 1 -18,-18 V30 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="1.0000" android:pathData="M44,22 H84 a18,18 0 0 1 18,18 V88 a18,18 0 0 1 -18,18 H44 a18,18 0 0 1 -18,-18 V40 a18,18 0 0 1 18,-18 Z" />
++    <group><clip-path android:pathData="M44,22 H84 a18,18 0 0 1 18,18 V88 a18,18 0 0 1 -18,18 H44 a18,18 0 0 1 -18,-18 V40 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0021" android:pathData="M60,-2.67 H100 a32.67,32.67 0 0 1 32.67,32.67 V78 a32.67,32.67 0 0 1 -32.67,32.67 H60 a32.67,32.67 0 0 1 -32.67,-32.67 V30 a32.67,32.67 0 0 1 32.67,-32.67 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0013" android:pathData="M60,-1.75 H100 a31.75,31.75 0 0 1 31.75,31.75 V78 a31.75,31.75 0 0 1 -31.75,31.75 H60 a31.75,31.75 0 0 1 -31.75,-31.75 V30 a31.75,31.75 0 0 1 31.75,-31.75 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0020" android:pathData="M60,-0.83 H100 a30.83,30.83 0 0 1 30.83,30.83 V78 a30.83,30.83 0 0 1 -30.83,30.83 H60 a30.83,30.83 0 0 1 -30.83,-30.83 V30 a30.83,30.83 0 0 1 30.83,-30.83 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0029" android:pathData="M60,0.08 H100 a29.92,29.92 0 0 1 29.92,29.92 V78 a29.92,29.92 0 0 1 -29.92,29.92 H60 a29.92,29.92 0 0 1 -29.92,-29.92 V30 a29.92,29.92 0 0 1 29.92,-29.92 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0042" android:pathData="M60,1 H100 a29,29 0 0 1 29,29 V78 a29,29 0 0 1 -29,29 H60 a29,29 0 0 1 -29,-29 V30 a29,29 0 0 1 29,-29 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0058" android:pathData="M60,1.92 H100 a28.08,28.08 0 0 1 28.08,28.08 V78 a28.08,28.08 0 0 1 -28.08,28.08 H60 a28.08,28.08 0 0 1 -28.08,-28.08 V30 a28.08,28.08 0 0 1 28.08,-28.08 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0079" android:pathData="M60,2.83 H100 a27.17,27.17 0 0 1 27.17,27.17 V78 a27.17,27.17 0 0 1 -27.17,27.17 H60 a27.17,27.17 0 0 1 -27.17,-27.17 V30 a27.17,27.17 0 0 1 27.17,-27.17 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0106" android:pathData="M60,3.75 H100 a26.25,26.25 0 0 1 26.25,26.25 V78 a26.25,26.25 0 0 1 -26.25,26.25 H60 a26.25,26.25 0 0 1 -26.25,-26.25 V30 a26.25,26.25 0 0 1 26.25,-26.25 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0137" android:pathData="M60,4.67 H100 a25.33,25.33 0 0 1 25.33,25.33 V78 a25.33,25.33 0 0 1 -25.33,25.33 H60 a25.33,25.33 0 0 1 -25.33,-25.33 V30 a25.33,25.33 0 0 1 25.33,-25.33 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0172" android:pathData="M60,5.58 H100 a24.42,24.42 0 0 1 24.42,24.42 V78 a24.42,24.42 0 0 1 -24.42,24.42 H60 a24.42,24.42 0 0 1 -24.42,-24.42 V30 a24.42,24.42 0 0 1 24.42,-24.42 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0214" android:pathData="M60,6.5 H100 a23.5,23.5 0 0 1 23.5,23.5 V78 a23.5,23.5 0 0 1 -23.5,23.5 H60 a23.5,23.5 0 0 1 -23.5,-23.5 V30 a23.5,23.5 0 0 1 23.5,-23.5 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0259" android:pathData="M60,7.42 H100 a22.58,22.58 0 0 1 22.58,22.58 V78 a22.58,22.58 0 0 1 -22.58,22.58 H60 a22.58,22.58 0 0 1 -22.58,-22.58 V30 a22.58,22.58 0 0 1 22.58,-22.58 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0302" android:pathData="M60,8.33 H100 a21.67,21.67 0 0 1 21.67,21.67 V78 a21.67,21.67 0 0 1 -21.67,21.67 H60 a21.67,21.67 0 0 1 -21.67,-21.67 V30 a21.67,21.67 0 0 1 21.67,-21.67 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0352" android:pathData="M60,9.25 H100 a20.75,20.75 0 0 1 20.75,20.75 V78 a20.75,20.75 0 0 1 -20.75,20.75 H60 a20.75,20.75 0 0 1 -20.75,-20.75 V30 a20.75,20.75 0 0 1 20.75,-20.75 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0396" android:pathData="M60,10.17 H100 a19.83,19.83 0 0 1 19.83,19.83 V78 a19.83,19.83 0 0 1 -19.83,19.83 H60 a19.83,19.83 0 0 1 -19.83,-19.83 V30 a19.83,19.83 0 0 1 19.83,-19.83 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0431" android:pathData="M60,11.08 H100 a18.92,18.92 0 0 1 18.92,18.92 V78 a18.92,18.92 0 0 1 -18.92,18.92 H60 a18.92,18.92 0 0 1 -18.92,-18.92 V30 a18.92,18.92 0 0 1 18.92,-18.92 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0468" android:pathData="M60,12 H100 a18,18 0 0 1 18,18 V78 a18,18 0 0 1 -18,18 H60 a18,18 0 0 1 -18,-18 V30 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0491" android:pathData="M60,12.92 H100 a17.08,17.08 0 0 1 17.08,17.08 V78 a17.08,17.08 0 0 1 -17.08,17.08 H60 a17.08,17.08 0 0 1 -17.08,-17.08 V30 a17.08,17.08 0 0 1 17.08,-17.08 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0497" android:pathData="M60,13.83 H100 a16.17,16.17 0 0 1 16.17,16.17 V78 a16.17,16.17 0 0 1 -16.17,16.17 H60 a16.17,16.17 0 0 1 -16.17,-16.17 V30 a16.17,16.17 0 0 1 16.17,-16.17 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0500" android:pathData="M60,14.75 H100 a15.25,15.25 0 0 1 15.25,15.25 V78 a15.25,15.25 0 0 1 -15.25,15.25 H60 a15.25,15.25 0 0 1 -15.25,-15.25 V30 a15.25,15.25 0 0 1 15.25,-15.25 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0485" android:pathData="M60,15.67 H100 a14.33,14.33 0 0 1 14.33,14.33 V78 a14.33,14.33 0 0 1 -14.33,14.33 H60 a14.33,14.33 0 0 1 -14.33,-14.33 V30 a14.33,14.33 0 0 1 14.33,-14.33 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0451" android:pathData="M60,16.58 H100 a13.42,13.42 0 0 1 13.42,13.42 V78 a13.42,13.42 0 0 1 -13.42,13.42 H60 a13.42,13.42 0 0 1 -13.42,-13.42 V30 a13.42,13.42 0 0 1 13.42,-13.42 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0416" android:pathData="M60,17.5 H100 a12.5,12.5 0 0 1 12.5,12.5 V78 a12.5,12.5 0 0 1 -12.5,12.5 H60 a12.5,12.5 0 0 1 -12.5,-12.5 V30 a12.5,12.5 0 0 1 12.5,-12.5 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0367" android:pathData="M60,18.42 H100 a11.58,11.58 0 0 1 11.58,11.58 V78 a11.58,11.58 0 0 1 -11.58,11.58 H60 a11.58,11.58 0 0 1 -11.58,-11.58 V30 a11.58,11.58 0 0 1 11.58,-11.58 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0311" android:pathData="M60,19.33 H100 a10.67,10.67 0 0 1 10.67,10.67 V78 a10.67,10.67 0 0 1 -10.67,10.67 H60 a10.67,10.67 0 0 1 -10.67,-10.67 V30 a10.67,10.67 0 0 1 10.67,-10.67 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0260" android:pathData="M60,20.25 H100 a9.75,9.75 0 0 1 9.75,9.75 V78 a9.75,9.75 0 0 1 -9.75,9.75 H60 a9.75,9.75 0 0 1 -9.75,-9.75 V30 a9.75,9.75 0 0 1 9.75,-9.75 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0208" android:pathData="M60,21.17 H100 a8.83,8.83 0 0 1 8.83,8.83 V78 a8.83,8.83 0 0 1 -8.83,8.83 H60 a8.83,8.83 0 0 1 -8.83,-8.83 V30 a8.83,8.83 0 0 1 8.83,-8.83 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0159" android:pathData="M60,22.08 H100 a7.92,7.92 0 0 1 7.92,7.92 V78 a7.92,7.92 0 0 1 -7.92,7.92 H60 a7.92,7.92 0 0 1 -7.92,-7.92 V30 a7.92,7.92 0 0 1 7.92,-7.92 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0121" android:pathData="M60,23 H100 a7,7 0 0 1 7,7 V78 a7,7 0 0 1 -7,7 H60 a7,7 0 0 1 -7,-7 V30 a7,7 0 0 1 7,-7 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0087" android:pathData="M60,23.92 H100 a6.08,6.08 0 0 1 6.08,6.08 V78 a6.08,6.08 0 0 1 -6.08,6.08 H60 a6.08,6.08 0 0 1 -6.08,-6.08 V30 a6.08,6.08 0 0 1 6.08,-6.08 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0061" android:pathData="M60,24.83 H100 a5.17,5.17 0 0 1 5.17,5.17 V78 a5.17,5.17 0 0 1 -5.17,5.17 H60 a5.17,5.17 0 0 1 -5.17,-5.17 V30 a5.17,5.17 0 0 1 5.17,-5.17 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0042" android:pathData="M60,25.75 H100 a4.25,4.25 0 0 1 4.25,4.25 V78 a4.25,4.25 0 0 1 -4.25,4.25 H60 a4.25,4.25 0 0 1 -4.25,-4.25 V30 a4.25,4.25 0 0 1 4.25,-4.25 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0028" android:pathData="M60,26.67 H100 a3.33,3.33 0 0 1 3.33,3.33 V78 a3.33,3.33 0 0 1 -3.33,3.33 H60 a3.33,3.33 0 0 1 -3.33,-3.33 V30 a3.33,3.33 0 0 1 3.33,-3.33 Z" />
++    </group>
++    <path android:fillColor="#FF9700" android:fillAlpha="1.0000" android:pathData="M28,32 H68 a18,18 0 0 1 18,18 V98 a18,18 0 0 1 -18,18 H28 a18,18 0 0 1 -18,-18 V50 a18,18 0 0 1 18,-18 Z" />
++    <group><clip-path android:pathData="M28,32 H68 a18,18 0 0 1 18,18 V98 a18,18 0 0 1 -18,18 H28 a18,18 0 0 1 -18,-18 V50 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0019" android:pathData="M44,7.33 H84 a32.67,32.67 0 0 1 32.67,32.67 V88 a32.67,32.67 0 0 1 -32.67,32.67 H44 a32.67,32.67 0 0 1 -32.67,-32.67 V40 a32.67,32.67 0 0 1 32.67,-32.67 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0012" android:pathData="M44,8.25 H84 a31.75,31.75 0 0 1 31.75,31.75 V88 a31.75,31.75 0 0 1 -31.75,31.75 H44 a31.75,31.75 0 0 1 -31.75,-31.75 V40 a31.75,31.75 0 0 1 31.75,-31.75 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0018" android:pathData="M44,9.17 H84 a30.83,30.83 0 0 1 30.83,30.83 V88 a30.83,30.83 0 0 1 -30.83,30.83 H44 a30.83,30.83 0 0 1 -30.83,-30.83 V40 a30.83,30.83 0 0 1 30.83,-30.83 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0027" android:pathData="M44,10.08 H84 a29.92,29.92 0 0 1 29.92,29.92 V88 a29.92,29.92 0 0 1 -29.92,29.92 H44 a29.92,29.92 0 0 1 -29.92,-29.92 V40 a29.92,29.92 0 0 1 29.92,-29.92 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0039" android:pathData="M44,11 H84 a29,29 0 0 1 29,29 V88 a29,29 0 0 1 -29,29 H44 a29,29 0 0 1 -29,-29 V40 a29,29 0 0 1 29,-29 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0054" android:pathData="M44,11.92 H84 a28.08,28.08 0 0 1 28.08,28.08 V88 a28.08,28.08 0 0 1 -28.08,28.08 H44 a28.08,28.08 0 0 1 -28.08,-28.08 V40 a28.08,28.08 0 0 1 28.08,-28.08 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0073" android:pathData="M44,12.83 H84 a27.17,27.17 0 0 1 27.17,27.17 V88 a27.17,27.17 0 0 1 -27.17,27.17 H44 a27.17,27.17 0 0 1 -27.17,-27.17 V40 a27.17,27.17 0 0 1 27.17,-27.17 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0098" android:pathData="M44,13.75 H84 a26.25,26.25 0 0 1 26.25,26.25 V88 a26.25,26.25 0 0 1 -26.25,26.25 H44 a26.25,26.25 0 0 1 -26.25,-26.25 V40 a26.25,26.25 0 0 1 26.25,-26.25 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0127" android:pathData="M44,14.67 H84 a25.33,25.33 0 0 1 25.33,25.33 V88 a25.33,25.33 0 0 1 -25.33,25.33 H44 a25.33,25.33 0 0 1 -25.33,-25.33 V40 a25.33,25.33 0 0 1 25.33,-25.33 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0158" android:pathData="M44,15.58 H84 a24.42,24.42 0 0 1 24.42,24.42 V88 a24.42,24.42 0 0 1 -24.42,24.42 H44 a24.42,24.42 0 0 1 -24.42,-24.42 V40 a24.42,24.42 0 0 1 24.42,-24.42 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0198" android:pathData="M44,16.5 H84 a23.5,23.5 0 0 1 23.5,23.5 V88 a23.5,23.5 0 0 1 -23.5,23.5 H44 a23.5,23.5 0 0 1 -23.5,-23.5 V40 a23.5,23.5 0 0 1 23.5,-23.5 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0238" android:pathData="M44,17.42 H84 a22.58,22.58 0 0 1 22.58,22.58 V88 a22.58,22.58 0 0 1 -22.58,22.58 H44 a22.58,22.58 0 0 1 -22.58,-22.58 V40 a22.58,22.58 0 0 1 22.58,-22.58 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0277" android:pathData="M44,18.33 H84 a21.67,21.67 0 0 1 21.67,21.67 V88 a21.67,21.67 0 0 1 -21.67,21.67 H44 a21.67,21.67 0 0 1 -21.67,-21.67 V40 a21.67,21.67 0 0 1 21.67,-21.67 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0322" android:pathData="M44,19.25 H84 a20.75,20.75 0 0 1 20.75,20.75 V88 a20.75,20.75 0 0 1 -20.75,20.75 H44 a20.75,20.75 0 0 1 -20.75,-20.75 V40 a20.75,20.75 0 0 1 20.75,-20.75 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0361" android:pathData="M44,20.17 H84 a19.83,19.83 0 0 1 19.83,19.83 V88 a19.83,19.83 0 0 1 -19.83,19.83 H44 a19.83,19.83 0 0 1 -19.83,-19.83 V40 a19.83,19.83 0 0 1 19.83,-19.83 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0392" android:pathData="M44,21.08 H84 a18.92,18.92 0 0 1 18.92,18.92 V88 a18.92,18.92 0 0 1 -18.92,18.92 H44 a18.92,18.92 0 0 1 -18.92,-18.92 V40 a18.92,18.92 0 0 1 18.92,-18.92 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0424" android:pathData="M44,22 H84 a18,18 0 0 1 18,18 V88 a18,18 0 0 1 -18,18 H44 a18,18 0 0 1 -18,-18 V40 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0443" android:pathData="M44,22.92 H84 a17.08,17.08 0 0 1 17.08,17.08 V88 a17.08,17.08 0 0 1 -17.08,17.08 H44 a17.08,17.08 0 0 1 -17.08,-17.08 V40 a17.08,17.08 0 0 1 17.08,-17.08 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0446" android:pathData="M44,23.83 H84 a16.17,16.17 0 0 1 16.17,16.17 V88 a16.17,16.17 0 0 1 -16.17,16.17 H44 a16.17,16.17 0 0 1 -16.17,-16.17 V40 a16.17,16.17 0 0 1 16.17,-16.17 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0446" android:pathData="M44,24.75 H84 a15.25,15.25 0 0 1 15.25,15.25 V88 a15.25,15.25 0 0 1 -15.25,15.25 H44 a15.25,15.25 0 0 1 -15.25,-15.25 V40 a15.25,15.25 0 0 1 15.25,-15.25 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0430" android:pathData="M44,25.67 H84 a14.33,14.33 0 0 1 14.33,14.33 V88 a14.33,14.33 0 0 1 -14.33,14.33 H44 a14.33,14.33 0 0 1 -14.33,-14.33 V40 a14.33,14.33 0 0 1 14.33,-14.33 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0398" android:pathData="M44,26.58 H84 a13.42,13.42 0 0 1 13.42,13.42 V88 a13.42,13.42 0 0 1 -13.42,13.42 H44 a13.42,13.42 0 0 1 -13.42,-13.42 V40 a13.42,13.42 0 0 1 13.42,-13.42 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0365" android:pathData="M44,27.5 H84 a12.5,12.5 0 0 1 12.5,12.5 V88 a12.5,12.5 0 0 1 -12.5,12.5 H44 a12.5,12.5 0 0 1 -12.5,-12.5 V40 a12.5,12.5 0 0 1 12.5,-12.5 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0320" android:pathData="M44,28.42 H84 a11.58,11.58 0 0 1 11.58,11.58 V88 a11.58,11.58 0 0 1 -11.58,11.58 H44 a11.58,11.58 0 0 1 -11.58,-11.58 V40 a11.58,11.58 0 0 1 11.58,-11.58 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0270" android:pathData="M44,29.33 H84 a10.67,10.67 0 0 1 10.67,10.67 V88 a10.67,10.67 0 0 1 -10.67,10.67 H44 a10.67,10.67 0 0 1 -10.67,-10.67 V40 a10.67,10.67 0 0 1 10.67,-10.67 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0225" android:pathData="M44,30.25 H84 a9.75,9.75 0 0 1 9.75,9.75 V88 a9.75,9.75 0 0 1 -9.75,9.75 H44 a9.75,9.75 0 0 1 -9.75,-9.75 V40 a9.75,9.75 0 0 1 9.75,-9.75 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0179" android:pathData="M44,31.17 H84 a8.83,8.83 0 0 1 8.83,8.83 V88 a8.83,8.83 0 0 1 -8.83,8.83 H44 a8.83,8.83 0 0 1 -8.83,-8.83 V40 a8.83,8.83 0 0 1 8.83,-8.83 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0137" android:pathData="M44,32.08 H84 a7.92,7.92 0 0 1 7.92,7.92 V88 a7.92,7.92 0 0 1 -7.92,7.92 H44 a7.92,7.92 0 0 1 -7.92,-7.92 V40 a7.92,7.92 0 0 1 7.92,-7.92 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0103" android:pathData="M44,33 H84 a7,7 0 0 1 7,7 V88 a7,7 0 0 1 -7,7 H44 a7,7 0 0 1 -7,-7 V40 a7,7 0 0 1 7,-7 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0075" android:pathData="M44,33.92 H84 a6.08,6.08 0 0 1 6.08,6.08 V88 a6.08,6.08 0 0 1 -6.08,6.08 H44 a6.08,6.08 0 0 1 -6.08,-6.08 V40 a6.08,6.08 0 0 1 6.08,-6.08 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0052" android:pathData="M44,34.83 H84 a5.17,5.17 0 0 1 5.17,5.17 V88 a5.17,5.17 0 0 1 -5.17,5.17 H44 a5.17,5.17 0 0 1 -5.17,-5.17 V40 a5.17,5.17 0 0 1 5.17,-5.17 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0036" android:pathData="M44,35.75 H84 a4.25,4.25 0 0 1 4.25,4.25 V88 a4.25,4.25 0 0 1 -4.25,4.25 H44 a4.25,4.25 0 0 1 -4.25,-4.25 V40 a4.25,4.25 0 0 1 4.25,-4.25 Z" />
++    <path android:fillColor="#FFD719" android:fillAlpha="0.0024" android:pathData="M44,36.67 H84 a3.33,3.33 0 0 1 3.33,3.33 V88 a3.33,3.33 0 0 1 -3.33,3.33 H44 a3.33,3.33 0 0 1 -3.33,-3.33 V40 a3.33,3.33 0 0 1 3.33,-3.33 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0014" android:pathData="M60,-2.67 H100 a32.67,32.67 0 0 1 32.67,32.67 V78 a32.67,32.67 0 0 1 -32.67,32.67 H60 a32.67,32.67 0 0 1 -32.67,-32.67 V30 a32.67,32.67 0 0 1 32.67,-32.67 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0009" android:pathData="M60,-1.75 H100 a31.75,31.75 0 0 1 31.75,31.75 V78 a31.75,31.75 0 0 1 -31.75,31.75 H60 a31.75,31.75 0 0 1 -31.75,-31.75 V30 a31.75,31.75 0 0 1 31.75,-31.75 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0013" android:pathData="M60,-0.83 H100 a30.83,30.83 0 0 1 30.83,30.83 V78 a30.83,30.83 0 0 1 -30.83,30.83 H60 a30.83,30.83 0 0 1 -30.83,-30.83 V30 a30.83,30.83 0 0 1 30.83,-30.83 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0019" android:pathData="M60,0.08 H100 a29.92,29.92 0 0 1 29.92,29.92 V78 a29.92,29.92 0 0 1 -29.92,29.92 H60 a29.92,29.92 0 0 1 -29.92,-29.92 V30 a29.92,29.92 0 0 1 29.92,-29.92 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0028" android:pathData="M60,1 H100 a29,29 0 0 1 29,29 V78 a29,29 0 0 1 -29,29 H60 a29,29 0 0 1 -29,-29 V30 a29,29 0 0 1 29,-29 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0039" android:pathData="M60,1.92 H100 a28.08,28.08 0 0 1 28.08,28.08 V78 a28.08,28.08 0 0 1 -28.08,28.08 H60 a28.08,28.08 0 0 1 -28.08,-28.08 V30 a28.08,28.08 0 0 1 28.08,-28.08 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0052" android:pathData="M60,2.83 H100 a27.17,27.17 0 0 1 27.17,27.17 V78 a27.17,27.17 0 0 1 -27.17,27.17 H60 a27.17,27.17 0 0 1 -27.17,-27.17 V30 a27.17,27.17 0 0 1 27.17,-27.17 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0070" android:pathData="M60,3.75 H100 a26.25,26.25 0 0 1 26.25,26.25 V78 a26.25,26.25 0 0 1 -26.25,26.25 H60 a26.25,26.25 0 0 1 -26.25,-26.25 V30 a26.25,26.25 0 0 1 26.25,-26.25 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0090" android:pathData="M60,4.67 H100 a25.33,25.33 0 0 1 25.33,25.33 V78 a25.33,25.33 0 0 1 -25.33,25.33 H60 a25.33,25.33 0 0 1 -25.33,-25.33 V30 a25.33,25.33 0 0 1 25.33,-25.33 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0113" android:pathData="M60,5.58 H100 a24.42,24.42 0 0 1 24.42,24.42 V78 a24.42,24.42 0 0 1 -24.42,24.42 H60 a24.42,24.42 0 0 1 -24.42,-24.42 V30 a24.42,24.42 0 0 1 24.42,-24.42 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0140" android:pathData="M60,6.5 H100 a23.5,23.5 0 0 1 23.5,23.5 V78 a23.5,23.5 0 0 1 -23.5,23.5 H60 a23.5,23.5 0 0 1 -23.5,-23.5 V30 a23.5,23.5 0 0 1 23.5,-23.5 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0167" android:pathData="M60,7.42 H100 a22.58,22.58 0 0 1 22.58,22.58 V78 a22.58,22.58 0 0 1 -22.58,22.58 H60 a22.58,22.58 0 0 1 -22.58,-22.58 V30 a22.58,22.58 0 0 1 22.58,-22.58 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0193" android:pathData="M60,8.33 H100 a21.67,21.67 0 0 1 21.67,21.67 V78 a21.67,21.67 0 0 1 -21.67,21.67 H60 a21.67,21.67 0 0 1 -21.67,-21.67 V30 a21.67,21.67 0 0 1 21.67,-21.67 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0223" android:pathData="M60,9.25 H100 a20.75,20.75 0 0 1 20.75,20.75 V78 a20.75,20.75 0 0 1 -20.75,20.75 H60 a20.75,20.75 0 0 1 -20.75,-20.75 V30 a20.75,20.75 0 0 1 20.75,-20.75 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0248" android:pathData="M60,10.17 H100 a19.83,19.83 0 0 1 19.83,19.83 V78 a19.83,19.83 0 0 1 -19.83,19.83 H60 a19.83,19.83 0 0 1 -19.83,-19.83 V30 a19.83,19.83 0 0 1 19.83,-19.83 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0265" android:pathData="M60,11.08 H100 a18.92,18.92 0 0 1 18.92,18.92 V78 a18.92,18.92 0 0 1 -18.92,18.92 H60 a18.92,18.92 0 0 1 -18.92,-18.92 V30 a18.92,18.92 0 0 1 18.92,-18.92 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0283" android:pathData="M60,12 H100 a18,18 0 0 1 18,18 V78 a18,18 0 0 1 -18,18 H60 a18,18 0 0 1 -18,-18 V30 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0292" android:pathData="M60,12.92 H100 a17.08,17.08 0 0 1 17.08,17.08 V78 a17.08,17.08 0 0 1 -17.08,17.08 H60 a17.08,17.08 0 0 1 -17.08,-17.08 V30 a17.08,17.08 0 0 1 17.08,-17.08 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0289" android:pathData="M60,13.83 H100 a16.17,16.17 0 0 1 16.17,16.17 V78 a16.17,16.17 0 0 1 -16.17,16.17 H60 a16.17,16.17 0 0 1 -16.17,-16.17 V30 a16.17,16.17 0 0 1 16.17,-16.17 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0285" android:pathData="M60,14.75 H100 a15.25,15.25 0 0 1 15.25,15.25 V78 a15.25,15.25 0 0 1 -15.25,15.25 H60 a15.25,15.25 0 0 1 -15.25,-15.25 V30 a15.25,15.25 0 0 1 15.25,-15.25 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0270" android:pathData="M60,15.67 H100 a14.33,14.33 0 0 1 14.33,14.33 V78 a14.33,14.33 0 0 1 -14.33,14.33 H60 a14.33,14.33 0 0 1 -14.33,-14.33 V30 a14.33,14.33 0 0 1 14.33,-14.33 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0245" android:pathData="M60,16.58 H100 a13.42,13.42 0 0 1 13.42,13.42 V78 a13.42,13.42 0 0 1 -13.42,13.42 H60 a13.42,13.42 0 0 1 -13.42,-13.42 V30 a13.42,13.42 0 0 1 13.42,-13.42 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0221" android:pathData="M60,17.5 H100 a12.5,12.5 0 0 1 12.5,12.5 V78 a12.5,12.5 0 0 1 -12.5,12.5 H60 a12.5,12.5 0 0 1 -12.5,-12.5 V30 a12.5,12.5 0 0 1 12.5,-12.5 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0192" android:pathData="M60,18.42 H100 a11.58,11.58 0 0 1 11.58,11.58 V78 a11.58,11.58 0 0 1 -11.58,11.58 H60 a11.58,11.58 0 0 1 -11.58,-11.58 V30 a11.58,11.58 0 0 1 11.58,-11.58 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0159" android:pathData="M60,19.33 H100 a10.67,10.67 0 0 1 10.67,10.67 V78 a10.67,10.67 0 0 1 -10.67,10.67 H60 a10.67,10.67 0 0 1 -10.67,-10.67 V30 a10.67,10.67 0 0 1 10.67,-10.67 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0131" android:pathData="M60,20.25 H100 a9.75,9.75 0 0 1 9.75,9.75 V78 a9.75,9.75 0 0 1 -9.75,9.75 H60 a9.75,9.75 0 0 1 -9.75,-9.75 V30 a9.75,9.75 0 0 1 9.75,-9.75 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0103" android:pathData="M60,21.17 H100 a8.83,8.83 0 0 1 8.83,8.83 V78 a8.83,8.83 0 0 1 -8.83,8.83 H60 a8.83,8.83 0 0 1 -8.83,-8.83 V30 a8.83,8.83 0 0 1 8.83,-8.83 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0078" android:pathData="M60,22.08 H100 a7.92,7.92 0 0 1 7.92,7.92 V78 a7.92,7.92 0 0 1 -7.92,7.92 H60 a7.92,7.92 0 0 1 -7.92,-7.92 V30 a7.92,7.92 0 0 1 7.92,-7.92 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0059" android:pathData="M60,23 H100 a7,7 0 0 1 7,7 V78 a7,7 0 0 1 -7,7 H60 a7,7 0 0 1 -7,-7 V30 a7,7 0 0 1 7,-7 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0042" android:pathData="M60,23.92 H100 a6.08,6.08 0 0 1 6.08,6.08 V78 a6.08,6.08 0 0 1 -6.08,6.08 H60 a6.08,6.08 0 0 1 -6.08,-6.08 V30 a6.08,6.08 0 0 1 6.08,-6.08 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0029" android:pathData="M60,24.83 H100 a5.17,5.17 0 0 1 5.17,5.17 V78 a5.17,5.17 0 0 1 -5.17,5.17 H60 a5.17,5.17 0 0 1 -5.17,-5.17 V30 a5.17,5.17 0 0 1 5.17,-5.17 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0020" android:pathData="M60,25.75 H100 a4.25,4.25 0 0 1 4.25,4.25 V78 a4.25,4.25 0 0 1 -4.25,4.25 H60 a4.25,4.25 0 0 1 -4.25,-4.25 V30 a4.25,4.25 0 0 1 4.25,-4.25 Z" />
++    <path android:fillColor="#FFF7A3" android:fillAlpha="0.0013" android:pathData="M60,26.67 H100 a3.33,3.33 0 0 1 3.33,3.33 V78 a3.33,3.33 0 0 1 -3.33,3.33 H60 a3.33,3.33 0 0 1 -3.33,-3.33 V30 a3.33,3.33 0 0 1 3.33,-3.33 Z" />
++    </group>
++    <path android:fillColor="#FFFFFF" android:fillAlpha="1.0000" android:pathData="M32,47 H40 a7,7 0 0 1 7,7 V62 a7,7 0 0 1 -7,7 H32 a7,7 0 0 1 -7,-7 V54 a7,7 0 0 1 7,-7 Z" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="1.0000" android:pathData="M28.5,78.5 H67.5 a3.5,3.5 0 0 1 3.5,3.5 V82 a3.5,3.5 0 0 1 -3.5,3.5 H28.5 a3.5,3.5 0 0 1 -3.5,-3.5 V82 a3.5,3.5 0 0 1 3.5,-3.5 Z" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="1.0000" android:pathData="M28.5,93.5 H53.5 a3.5,3.5 0 0 1 3.5,3.5 V97 a3.5,3.5 0 0 1 -3.5,3.5 H28.5 a3.5,3.5 0 0 1 -3.5,-3.5 V97 a3.5,3.5 0 0 1 3.5,-3.5 Z" />
++</group>
++</vector>
+diff --git a/app/src/main/res/drawable/cards_f4_foreground.xml b/app/src/main/res/drawable/cards_f4_foreground.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/drawable/cards_f4_foreground.xml
+@@ -0,0 +1,2 @@
++<inset xmlns:android="http://schemas.android.com/apk/res/android"
++    android:drawable="@drawable/cards_f4_art" android:inset="22.414%" />
+diff --git a/app/src/main/res/drawable/cards_f5_art.xml b/app/src/main/res/drawable/cards_f5_art.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/drawable/cards_f5_art.xml
+@@ -0,0 +1,113 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="128" android:viewportHeight="128">
++<group android:translateX="0" android:translateY="0">
++    <path android:fillColor="#FF9472" android:fillAlpha="1.0000" android:pathData="M60,12 H100 a18,18 0 0 1 18,18 V78 a18,18 0 0 1 -18,18 H60 a18,18 0 0 1 -18,-18 V30 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="1.0000" android:pathData="M44,22 H84 a18,18 0 0 1 18,18 V88 a18,18 0 0 1 -18,18 H44 a18,18 0 0 1 -18,-18 V40 a18,18 0 0 1 18,-18 Z" />
++    <group><clip-path android:pathData="M44,22 H84 a18,18 0 0 1 18,18 V88 a18,18 0 0 1 -18,18 H44 a18,18 0 0 1 -18,-18 V40 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0022" android:pathData="M60,-4.67 H100 a34.67,34.67 0 0 1 34.67,34.67 V78 a34.67,34.67 0 0 1 -34.67,34.67 H60 a34.67,34.67 0 0 1 -34.67,-34.67 V30 a34.67,34.67 0 0 1 34.67,-34.67 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0014" android:pathData="M60,-3.62 H100 a33.62,33.62 0 0 1 33.62,33.62 V78 a33.62,33.62 0 0 1 -33.62,33.62 H60 a33.62,33.62 0 0 1 -33.62,-33.62 V30 a33.62,33.62 0 0 1 33.62,-33.62 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0021" android:pathData="M60,-2.58 H100 a32.58,32.58 0 0 1 32.58,32.58 V78 a32.58,32.58 0 0 1 -32.58,32.58 H60 a32.58,32.58 0 0 1 -32.58,-32.58 V30 a32.58,32.58 0 0 1 32.58,-32.58 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0030" android:pathData="M60,-1.54 H100 a31.54,31.54 0 0 1 31.54,31.54 V78 a31.54,31.54 0 0 1 -31.54,31.54 H60 a31.54,31.54 0 0 1 -31.54,-31.54 V30 a31.54,31.54 0 0 1 31.54,-31.54 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0044" android:pathData="M60,-0.5 H100 a30.5,30.5 0 0 1 30.5,30.5 V78 a30.5,30.5 0 0 1 -30.5,30.5 H60 a30.5,30.5 0 0 1 -30.5,-30.5 V30 a30.5,30.5 0 0 1 30.5,-30.5 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0061" android:pathData="M60,0.54 H100 a29.46,29.46 0 0 1 29.46,29.46 V78 a29.46,29.46 0 0 1 -29.46,29.46 H60 a29.46,29.46 0 0 1 -29.46,-29.46 V30 a29.46,29.46 0 0 1 29.46,-29.46 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0084" android:pathData="M60,1.58 H100 a28.42,28.42 0 0 1 28.42,28.42 V78 a28.42,28.42 0 0 1 -28.42,28.42 H60 a28.42,28.42 0 0 1 -28.42,-28.42 V30 a28.42,28.42 0 0 1 28.42,-28.42 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0111" android:pathData="M60,2.62 H100 a27.38,27.38 0 0 1 27.38,27.38 V78 a27.38,27.38 0 0 1 -27.38,27.38 H60 a27.38,27.38 0 0 1 -27.38,-27.38 V30 a27.38,27.38 0 0 1 27.38,-27.38 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0146" android:pathData="M60,3.67 H100 a26.33,26.33 0 0 1 26.33,26.33 V78 a26.33,26.33 0 0 1 -26.33,26.33 H60 a26.33,26.33 0 0 1 -26.33,-26.33 V30 a26.33,26.33 0 0 1 26.33,-26.33 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0183" android:pathData="M60,4.71 H100 a25.29,25.29 0 0 1 25.29,25.29 V78 a25.29,25.29 0 0 1 -25.29,25.29 H60 a25.29,25.29 0 0 1 -25.29,-25.29 V30 a25.29,25.29 0 0 1 25.29,-25.29 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0226" android:pathData="M60,5.75 H100 a24.25,24.25 0 0 1 24.25,24.25 V78 a24.25,24.25 0 0 1 -24.25,24.25 H60 a24.25,24.25 0 0 1 -24.25,-24.25 V30 a24.25,24.25 0 0 1 24.25,-24.25 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0273" android:pathData="M60,6.79 H100 a23.21,23.21 0 0 1 23.21,23.21 V78 a23.21,23.21 0 0 1 -23.21,23.21 H60 a23.21,23.21 0 0 1 -23.21,-23.21 V30 a23.21,23.21 0 0 1 23.21,-23.21 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0323" android:pathData="M60,7.83 H100 a22.17,22.17 0 0 1 22.17,22.17 V78 a22.17,22.17 0 0 1 -22.17,22.17 H60 a22.17,22.17 0 0 1 -22.17,-22.17 V30 a22.17,22.17 0 0 1 22.17,-22.17 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0376" android:pathData="M60,8.88 H100 a21.12,21.12 0 0 1 21.12,21.12 V78 a21.12,21.12 0 0 1 -21.12,21.12 H60 a21.12,21.12 0 0 1 -21.12,-21.12 V30 a21.12,21.12 0 0 1 21.12,-21.12 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0421" android:pathData="M60,9.92 H100 a20.08,20.08 0 0 1 20.08,20.08 V78 a20.08,20.08 0 0 1 -20.08,20.08 H60 a20.08,20.08 0 0 1 -20.08,-20.08 V30 a20.08,20.08 0 0 1 20.08,-20.08 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0464" android:pathData="M60,10.96 H100 a19.04,19.04 0 0 1 19.04,19.04 V78 a19.04,19.04 0 0 1 -19.04,19.04 H60 a19.04,19.04 0 0 1 -19.04,-19.04 V30 a19.04,19.04 0 0 1 19.04,-19.04 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0500" android:pathData="M60,12 H100 a18,18 0 0 1 18,18 V78 a18,18 0 0 1 -18,18 H60 a18,18 0 0 1 -18,-18 V30 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0527" android:pathData="M60,13.04 H100 a16.96,16.96 0 0 1 16.96,16.96 V78 a16.96,16.96 0 0 1 -16.96,16.96 H60 a16.96,16.96 0 0 1 -16.96,-16.96 V30 a16.96,16.96 0 0 1 16.96,-16.96 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0541" android:pathData="M60,14.08 H100 a15.92,15.92 0 0 1 15.92,15.92 V78 a15.92,15.92 0 0 1 -15.92,15.92 H60 a15.92,15.92 0 0 1 -15.92,-15.92 V30 a15.92,15.92 0 0 1 15.92,-15.92 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0541" android:pathData="M60,15.12 H100 a14.88,14.88 0 0 1 14.88,14.88 V78 a14.88,14.88 0 0 1 -14.88,14.88 H60 a14.88,14.88 0 0 1 -14.88,-14.88 V30 a14.88,14.88 0 0 1 14.88,-14.88 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0531" android:pathData="M60,16.17 H100 a13.83,13.83 0 0 1 13.83,13.83 V78 a13.83,13.83 0 0 1 -13.83,13.83 H60 a13.83,13.83 0 0 1 -13.83,-13.83 V30 a13.83,13.83 0 0 1 13.83,-13.83 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0497" android:pathData="M60,17.21 H100 a12.79,12.79 0 0 1 12.79,12.79 V78 a12.79,12.79 0 0 1 -12.79,12.79 H60 a12.79,12.79 0 0 1 -12.79,-12.79 V30 a12.79,12.79 0 0 1 12.79,-12.79 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0456" android:pathData="M60,18.25 H100 a11.75,11.75 0 0 1 11.75,11.75 V78 a11.75,11.75 0 0 1 -11.75,11.75 H60 a11.75,11.75 0 0 1 -11.75,-11.75 V30 a11.75,11.75 0 0 1 11.75,-11.75 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0404" android:pathData="M60,19.29 H100 a10.71,10.71 0 0 1 10.71,10.71 V78 a10.71,10.71 0 0 1 -10.71,10.71 H60 a10.71,10.71 0 0 1 -10.71,-10.71 V30 a10.71,10.71 0 0 1 10.71,-10.71 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0347" android:pathData="M60,20.33 H100 a9.67,9.67 0 0 1 9.67,9.67 V78 a9.67,9.67 0 0 1 -9.67,9.67 H60 a9.67,9.67 0 0 1 -9.67,-9.67 V30 a9.67,9.67 0 0 1 9.67,-9.67 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0291" android:pathData="M60,21.38 H100 a8.62,8.62 0 0 1 8.62,8.62 V78 a8.62,8.62 0 0 1 -8.62,8.62 H60 a8.62,8.62 0 0 1 -8.62,-8.62 V30 a8.62,8.62 0 0 1 8.62,-8.62 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0231" android:pathData="M60,22.42 H100 a7.58,7.58 0 0 1 7.58,7.58 V78 a7.58,7.58 0 0 1 -7.58,7.58 H60 a7.58,7.58 0 0 1 -7.58,-7.58 V30 a7.58,7.58 0 0 1 7.58,-7.58 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0179" android:pathData="M60,23.46 H100 a6.54,6.54 0 0 1 6.54,6.54 V78 a6.54,6.54 0 0 1 -6.54,6.54 H60 a6.54,6.54 0 0 1 -6.54,-6.54 V30 a6.54,6.54 0 0 1 6.54,-6.54 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0135" android:pathData="M60,24.5 H100 a5.5,5.5 0 0 1 5.5,5.5 V78 a5.5,5.5 0 0 1 -5.5,5.5 H60 a5.5,5.5 0 0 1 -5.5,-5.5 V30 a5.5,5.5 0 0 1 5.5,-5.5 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0098" android:pathData="M60,25.54 H100 a4.46,4.46 0 0 1 4.46,4.46 V78 a4.46,4.46 0 0 1 -4.46,4.46 H60 a4.46,4.46 0 0 1 -4.46,-4.46 V30 a4.46,4.46 0 0 1 4.46,-4.46 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0069" android:pathData="M60,26.58 H100 a3.42,3.42 0 0 1 3.42,3.42 V78 a3.42,3.42 0 0 1 -3.42,3.42 H60 a3.42,3.42 0 0 1 -3.42,-3.42 V30 a3.42,3.42 0 0 1 3.42,-3.42 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0047" android:pathData="M60,27.62 H100 a2.38,2.38 0 0 1 2.38,2.38 V78 a2.38,2.38 0 0 1 -2.38,2.38 H60 a2.38,2.38 0 0 1 -2.38,-2.38 V30 a2.38,2.38 0 0 1 2.38,-2.38 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0032" android:pathData="M60,28.67 H100 a1.33,1.33 0 0 1 1.33,1.33 V78 a1.33,1.33 0 0 1 -1.33,1.33 H60 a1.33,1.33 0 0 1 -1.33,-1.33 V30 a1.33,1.33 0 0 1 1.33,-1.33 Z" />
++    </group>
++    <path android:fillColor="#FFCD04" android:fillAlpha="1.0000" android:pathData="M28,32 H68 a18,18 0 0 1 18,18 V98 a18,18 0 0 1 -18,18 H28 a18,18 0 0 1 -18,-18 V50 a18,18 0 0 1 18,-18 Z" />
++    <group><clip-path android:pathData="M28,32 H68 a18,18 0 0 1 18,18 V98 a18,18 0 0 1 -18,18 H28 a18,18 0 0 1 -18,-18 V50 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0018" android:pathData="M44,5.33 H84 a34.67,34.67 0 0 1 34.67,34.67 V88 a34.67,34.67 0 0 1 -34.67,34.67 H44 a34.67,34.67 0 0 1 -34.67,-34.67 V40 a34.67,34.67 0 0 1 34.67,-34.67 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0012" android:pathData="M44,6.38 H84 a33.62,33.62 0 0 1 33.62,33.62 V88 a33.62,33.62 0 0 1 -33.62,33.62 H44 a33.62,33.62 0 0 1 -33.62,-33.62 V40 a33.62,33.62 0 0 1 33.62,-33.62 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0017" android:pathData="M44,7.42 H84 a32.58,32.58 0 0 1 32.58,32.58 V88 a32.58,32.58 0 0 1 -32.58,32.58 H44 a32.58,32.58 0 0 1 -32.58,-32.58 V40 a32.58,32.58 0 0 1 32.58,-32.58 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0026" android:pathData="M44,8.46 H84 a31.54,31.54 0 0 1 31.54,31.54 V88 a31.54,31.54 0 0 1 -31.54,31.54 H44 a31.54,31.54 0 0 1 -31.54,-31.54 V40 a31.54,31.54 0 0 1 31.54,-31.54 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0037" android:pathData="M44,9.5 H84 a30.5,30.5 0 0 1 30.5,30.5 V88 a30.5,30.5 0 0 1 -30.5,30.5 H44 a30.5,30.5 0 0 1 -30.5,-30.5 V40 a30.5,30.5 0 0 1 30.5,-30.5 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0051" android:pathData="M44,10.54 H84 a29.46,29.46 0 0 1 29.46,29.46 V88 a29.46,29.46 0 0 1 -29.46,29.46 H44 a29.46,29.46 0 0 1 -29.46,-29.46 V40 a29.46,29.46 0 0 1 29.46,-29.46 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0070" android:pathData="M44,11.58 H84 a28.42,28.42 0 0 1 28.42,28.42 V88 a28.42,28.42 0 0 1 -28.42,28.42 H44 a28.42,28.42 0 0 1 -28.42,-28.42 V40 a28.42,28.42 0 0 1 28.42,-28.42 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0093" android:pathData="M44,12.62 H84 a27.38,27.38 0 0 1 27.38,27.38 V88 a27.38,27.38 0 0 1 -27.38,27.38 H44 a27.38,27.38 0 0 1 -27.38,-27.38 V40 a27.38,27.38 0 0 1 27.38,-27.38 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0122" android:pathData="M44,13.67 H84 a26.33,26.33 0 0 1 26.33,26.33 V88 a26.33,26.33 0 0 1 -26.33,26.33 H44 a26.33,26.33 0 0 1 -26.33,-26.33 V40 a26.33,26.33 0 0 1 26.33,-26.33 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0153" android:pathData="M44,14.71 H84 a25.29,25.29 0 0 1 25.29,25.29 V88 a25.29,25.29 0 0 1 -25.29,25.29 H44 a25.29,25.29 0 0 1 -25.29,-25.29 V40 a25.29,25.29 0 0 1 25.29,-25.29 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0188" android:pathData="M44,15.75 H84 a24.25,24.25 0 0 1 24.25,24.25 V88 a24.25,24.25 0 0 1 -24.25,24.25 H44 a24.25,24.25 0 0 1 -24.25,-24.25 V40 a24.25,24.25 0 0 1 24.25,-24.25 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0227" android:pathData="M44,16.79 H84 a23.21,23.21 0 0 1 23.21,23.21 V88 a23.21,23.21 0 0 1 -23.21,23.21 H44 a23.21,23.21 0 0 1 -23.21,-23.21 V40 a23.21,23.21 0 0 1 23.21,-23.21 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0266" android:pathData="M44,17.83 H84 a22.17,22.17 0 0 1 22.17,22.17 V88 a22.17,22.17 0 0 1 -22.17,22.17 H44 a22.17,22.17 0 0 1 -22.17,-22.17 V40 a22.17,22.17 0 0 1 22.17,-22.17 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0309" android:pathData="M44,18.88 H84 a21.12,21.12 0 0 1 21.12,21.12 V88 a21.12,21.12 0 0 1 -21.12,21.12 H44 a21.12,21.12 0 0 1 -21.12,-21.12 V40 a21.12,21.12 0 0 1 21.12,-21.12 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0343" android:pathData="M44,19.92 H84 a20.08,20.08 0 0 1 20.08,20.08 V88 a20.08,20.08 0 0 1 -20.08,20.08 H44 a20.08,20.08 0 0 1 -20.08,-20.08 V40 a20.08,20.08 0 0 1 20.08,-20.08 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0375" android:pathData="M44,20.96 H84 a19.04,19.04 0 0 1 19.04,19.04 V88 a19.04,19.04 0 0 1 -19.04,19.04 H44 a19.04,19.04 0 0 1 -19.04,-19.04 V40 a19.04,19.04 0 0 1 19.04,-19.04 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0401" android:pathData="M44,22 H84 a18,18 0 0 1 18,18 V88 a18,18 0 0 1 -18,18 H44 a18,18 0 0 1 -18,-18 V40 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0417" android:pathData="M44,23.04 H84 a16.96,16.96 0 0 1 16.96,16.96 V88 a16.96,16.96 0 0 1 -16.96,16.96 H44 a16.96,16.96 0 0 1 -16.96,-16.96 V40 a16.96,16.96 0 0 1 16.96,-16.96 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0424" android:pathData="M44,24.08 H84 a15.92,15.92 0 0 1 15.92,15.92 V88 a15.92,15.92 0 0 1 -15.92,15.92 H44 a15.92,15.92 0 0 1 -15.92,-15.92 V40 a15.92,15.92 0 0 1 15.92,-15.92 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0419" android:pathData="M44,25.12 H84 a14.88,14.88 0 0 1 14.88,14.88 V88 a14.88,14.88 0 0 1 -14.88,14.88 H44 a14.88,14.88 0 0 1 -14.88,-14.88 V40 a14.88,14.88 0 0 1 14.88,-14.88 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0406" android:pathData="M44,26.17 H84 a13.83,13.83 0 0 1 13.83,13.83 V88 a13.83,13.83 0 0 1 -13.83,13.83 H44 a13.83,13.83 0 0 1 -13.83,-13.83 V40 a13.83,13.83 0 0 1 13.83,-13.83 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0375" android:pathData="M44,27.21 H84 a12.79,12.79 0 0 1 12.79,12.79 V88 a12.79,12.79 0 0 1 -12.79,12.79 H44 a12.79,12.79 0 0 1 -12.79,-12.79 V40 a12.79,12.79 0 0 1 12.79,-12.79 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0339" android:pathData="M44,28.25 H84 a11.75,11.75 0 0 1 11.75,11.75 V88 a11.75,11.75 0 0 1 -11.75,11.75 H44 a11.75,11.75 0 0 1 -11.75,-11.75 V40 a11.75,11.75 0 0 1 11.75,-11.75 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0297" android:pathData="M44,29.29 H84 a10.71,10.71 0 0 1 10.71,10.71 V88 a10.71,10.71 0 0 1 -10.71,10.71 H44 a10.71,10.71 0 0 1 -10.71,-10.71 V40 a10.71,10.71 0 0 1 10.71,-10.71 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0252" android:pathData="M44,30.33 H84 a9.67,9.67 0 0 1 9.67,9.67 V88 a9.67,9.67 0 0 1 -9.67,9.67 H44 a9.67,9.67 0 0 1 -9.67,-9.67 V40 a9.67,9.67 0 0 1 9.67,-9.67 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0209" android:pathData="M44,31.38 H84 a8.62,8.62 0 0 1 8.62,8.62 V88 a8.62,8.62 0 0 1 -8.62,8.62 H44 a8.62,8.62 0 0 1 -8.62,-8.62 V40 a8.62,8.62 0 0 1 8.62,-8.62 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0165" android:pathData="M44,32.42 H84 a7.58,7.58 0 0 1 7.58,7.58 V88 a7.58,7.58 0 0 1 -7.58,7.58 H44 a7.58,7.58 0 0 1 -7.58,-7.58 V40 a7.58,7.58 0 0 1 7.58,-7.58 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0127" android:pathData="M44,33.46 H84 a6.54,6.54 0 0 1 6.54,6.54 V88 a6.54,6.54 0 0 1 -6.54,6.54 H44 a6.54,6.54 0 0 1 -6.54,-6.54 V40 a6.54,6.54 0 0 1 6.54,-6.54 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0095" android:pathData="M44,34.5 H84 a5.5,5.5 0 0 1 5.5,5.5 V88 a5.5,5.5 0 0 1 -5.5,5.5 H44 a5.5,5.5 0 0 1 -5.5,-5.5 V40 a5.5,5.5 0 0 1 5.5,-5.5 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0069" android:pathData="M44,35.54 H84 a4.46,4.46 0 0 1 4.46,4.46 V88 a4.46,4.46 0 0 1 -4.46,4.46 H44 a4.46,4.46 0 0 1 -4.46,-4.46 V40 a4.46,4.46 0 0 1 4.46,-4.46 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0048" android:pathData="M44,36.58 H84 a3.42,3.42 0 0 1 3.42,3.42 V88 a3.42,3.42 0 0 1 -3.42,3.42 H44 a3.42,3.42 0 0 1 -3.42,-3.42 V40 a3.42,3.42 0 0 1 3.42,-3.42 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0033" android:pathData="M44,37.62 H84 a2.38,2.38 0 0 1 2.38,2.38 V88 a2.38,2.38 0 0 1 -2.38,2.38 H44 a2.38,2.38 0 0 1 -2.38,-2.38 V40 a2.38,2.38 0 0 1 2.38,-2.38 Z" />
++    <path android:fillColor="#FFB214" android:fillAlpha="0.0022" android:pathData="M44,38.67 H84 a1.33,1.33 0 0 1 1.33,1.33 V88 a1.33,1.33 0 0 1 -1.33,1.33 H44 a1.33,1.33 0 0 1 -1.33,-1.33 V40 a1.33,1.33 0 0 1 1.33,-1.33 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0013" android:pathData="M60,-4.67 H100 a34.67,34.67 0 0 1 34.67,34.67 V78 a34.67,34.67 0 0 1 -34.67,34.67 H60 a34.67,34.67 0 0 1 -34.67,-34.67 V30 a34.67,34.67 0 0 1 34.67,-34.67 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0008" android:pathData="M60,-3.62 H100 a33.62,33.62 0 0 1 33.62,33.62 V78 a33.62,33.62 0 0 1 -33.62,33.62 H60 a33.62,33.62 0 0 1 -33.62,-33.62 V30 a33.62,33.62 0 0 1 33.62,-33.62 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0012" android:pathData="M60,-2.58 H100 a32.58,32.58 0 0 1 32.58,32.58 V78 a32.58,32.58 0 0 1 -32.58,32.58 H60 a32.58,32.58 0 0 1 -32.58,-32.58 V30 a32.58,32.58 0 0 1 32.58,-32.58 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0018" android:pathData="M60,-1.54 H100 a31.54,31.54 0 0 1 31.54,31.54 V78 a31.54,31.54 0 0 1 -31.54,31.54 H60 a31.54,31.54 0 0 1 -31.54,-31.54 V30 a31.54,31.54 0 0 1 31.54,-31.54 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0026" android:pathData="M60,-0.5 H100 a30.5,30.5 0 0 1 30.5,30.5 V78 a30.5,30.5 0 0 1 -30.5,30.5 H60 a30.5,30.5 0 0 1 -30.5,-30.5 V30 a30.5,30.5 0 0 1 30.5,-30.5 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0037" android:pathData="M60,0.54 H100 a29.46,29.46 0 0 1 29.46,29.46 V78 a29.46,29.46 0 0 1 -29.46,29.46 H60 a29.46,29.46 0 0 1 -29.46,-29.46 V30 a29.46,29.46 0 0 1 29.46,-29.46 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0050" android:pathData="M60,1.58 H100 a28.42,28.42 0 0 1 28.42,28.42 V78 a28.42,28.42 0 0 1 -28.42,28.42 H60 a28.42,28.42 0 0 1 -28.42,-28.42 V30 a28.42,28.42 0 0 1 28.42,-28.42 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0067" android:pathData="M60,2.62 H100 a27.38,27.38 0 0 1 27.38,27.38 V78 a27.38,27.38 0 0 1 -27.38,27.38 H60 a27.38,27.38 0 0 1 -27.38,-27.38 V30 a27.38,27.38 0 0 1 27.38,-27.38 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0087" android:pathData="M60,3.67 H100 a26.33,26.33 0 0 1 26.33,26.33 V78 a26.33,26.33 0 0 1 -26.33,26.33 H60 a26.33,26.33 0 0 1 -26.33,-26.33 V30 a26.33,26.33 0 0 1 26.33,-26.33 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0109" android:pathData="M60,4.71 H100 a25.29,25.29 0 0 1 25.29,25.29 V78 a25.29,25.29 0 0 1 -25.29,25.29 H60 a25.29,25.29 0 0 1 -25.29,-25.29 V30 a25.29,25.29 0 0 1 25.29,-25.29 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0133" android:pathData="M60,5.75 H100 a24.25,24.25 0 0 1 24.25,24.25 V78 a24.25,24.25 0 0 1 -24.25,24.25 H60 a24.25,24.25 0 0 1 -24.25,-24.25 V30 a24.25,24.25 0 0 1 24.25,-24.25 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0159" android:pathData="M60,6.79 H100 a23.21,23.21 0 0 1 23.21,23.21 V78 a23.21,23.21 0 0 1 -23.21,23.21 H60 a23.21,23.21 0 0 1 -23.21,-23.21 V30 a23.21,23.21 0 0 1 23.21,-23.21 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0186" android:pathData="M60,7.83 H100 a22.17,22.17 0 0 1 22.17,22.17 V78 a22.17,22.17 0 0 1 -22.17,22.17 H60 a22.17,22.17 0 0 1 -22.17,-22.17 V30 a22.17,22.17 0 0 1 22.17,-22.17 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0214" android:pathData="M60,8.88 H100 a21.12,21.12 0 0 1 21.12,21.12 V78 a21.12,21.12 0 0 1 -21.12,21.12 H60 a21.12,21.12 0 0 1 -21.12,-21.12 V30 a21.12,21.12 0 0 1 21.12,-21.12 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0235" android:pathData="M60,9.92 H100 a20.08,20.08 0 0 1 20.08,20.08 V78 a20.08,20.08 0 0 1 -20.08,20.08 H60 a20.08,20.08 0 0 1 -20.08,-20.08 V30 a20.08,20.08 0 0 1 20.08,-20.08 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0255" android:pathData="M60,10.96 H100 a19.04,19.04 0 0 1 19.04,19.04 V78 a19.04,19.04 0 0 1 -19.04,19.04 H60 a19.04,19.04 0 0 1 -19.04,-19.04 V30 a19.04,19.04 0 0 1 19.04,-19.04 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0269" android:pathData="M60,12 H100 a18,18 0 0 1 18,18 V78 a18,18 0 0 1 -18,18 H60 a18,18 0 0 1 -18,-18 V30 a18,18 0 0 1 18,-18 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0276" android:pathData="M60,13.04 H100 a16.96,16.96 0 0 1 16.96,16.96 V78 a16.96,16.96 0 0 1 -16.96,16.96 H60 a16.96,16.96 0 0 1 -16.96,-16.96 V30 a16.96,16.96 0 0 1 16.96,-16.96 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0276" android:pathData="M60,14.08 H100 a15.92,15.92 0 0 1 15.92,15.92 V78 a15.92,15.92 0 0 1 -15.92,15.92 H60 a15.92,15.92 0 0 1 -15.92,-15.92 V30 a15.92,15.92 0 0 1 15.92,-15.92 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0269" android:pathData="M60,15.12 H100 a14.88,14.88 0 0 1 14.88,14.88 V78 a14.88,14.88 0 0 1 -14.88,14.88 H60 a14.88,14.88 0 0 1 -14.88,-14.88 V30 a14.88,14.88 0 0 1 14.88,-14.88 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0257" android:pathData="M60,16.17 H100 a13.83,13.83 0 0 1 13.83,13.83 V78 a13.83,13.83 0 0 1 -13.83,13.83 H60 a13.83,13.83 0 0 1 -13.83,-13.83 V30 a13.83,13.83 0 0 1 13.83,-13.83 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0233" android:pathData="M60,17.21 H100 a12.79,12.79 0 0 1 12.79,12.79 V78 a12.79,12.79 0 0 1 -12.79,12.79 H60 a12.79,12.79 0 0 1 -12.79,-12.79 V30 a12.79,12.79 0 0 1 12.79,-12.79 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0208" android:pathData="M60,18.25 H100 a11.75,11.75 0 0 1 11.75,11.75 V78 a11.75,11.75 0 0 1 -11.75,11.75 H60 a11.75,11.75 0 0 1 -11.75,-11.75 V30 a11.75,11.75 0 0 1 11.75,-11.75 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0180" android:pathData="M60,19.29 H100 a10.71,10.71 0 0 1 10.71,10.71 V78 a10.71,10.71 0 0 1 -10.71,10.71 H60 a10.71,10.71 0 0 1 -10.71,-10.71 V30 a10.71,10.71 0 0 1 10.71,-10.71 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0151" android:pathData="M60,20.33 H100 a9.67,9.67 0 0 1 9.67,9.67 V78 a9.67,9.67 0 0 1 -9.67,9.67 H60 a9.67,9.67 0 0 1 -9.67,-9.67 V30 a9.67,9.67 0 0 1 9.67,-9.67 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0124" android:pathData="M60,21.38 H100 a8.62,8.62 0 0 1 8.62,8.62 V78 a8.62,8.62 0 0 1 -8.62,8.62 H60 a8.62,8.62 0 0 1 -8.62,-8.62 V30 a8.62,8.62 0 0 1 8.62,-8.62 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0097" android:pathData="M60,22.42 H100 a7.58,7.58 0 0 1 7.58,7.58 V78 a7.58,7.58 0 0 1 -7.58,7.58 H60 a7.58,7.58 0 0 1 -7.58,-7.58 V30 a7.58,7.58 0 0 1 7.58,-7.58 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0074" android:pathData="M60,23.46 H100 a6.54,6.54 0 0 1 6.54,6.54 V78 a6.54,6.54 0 0 1 -6.54,6.54 H60 a6.54,6.54 0 0 1 -6.54,-6.54 V30 a6.54,6.54 0 0 1 6.54,-6.54 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0055" android:pathData="M60,24.5 H100 a5.5,5.5 0 0 1 5.5,5.5 V78 a5.5,5.5 0 0 1 -5.5,5.5 H60 a5.5,5.5 0 0 1 -5.5,-5.5 V30 a5.5,5.5 0 0 1 5.5,-5.5 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0040" android:pathData="M60,25.54 H100 a4.46,4.46 0 0 1 4.46,4.46 V78 a4.46,4.46 0 0 1 -4.46,4.46 H60 a4.46,4.46 0 0 1 -4.46,-4.46 V30 a4.46,4.46 0 0 1 4.46,-4.46 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0028" android:pathData="M60,26.58 H100 a3.42,3.42 0 0 1 3.42,3.42 V78 a3.42,3.42 0 0 1 -3.42,3.42 H60 a3.42,3.42 0 0 1 -3.42,-3.42 V30 a3.42,3.42 0 0 1 3.42,-3.42 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0019" android:pathData="M60,27.62 H100 a2.38,2.38 0 0 1 2.38,2.38 V78 a2.38,2.38 0 0 1 -2.38,2.38 H60 a2.38,2.38 0 0 1 -2.38,-2.38 V30 a2.38,2.38 0 0 1 2.38,-2.38 Z" />
++    <path android:fillColor="#FF9472" android:fillAlpha="0.0013" android:pathData="M60,28.67 H100 a1.33,1.33 0 0 1 1.33,1.33 V78 a1.33,1.33 0 0 1 -1.33,1.33 H60 a1.33,1.33 0 0 1 -1.33,-1.33 V30 a1.33,1.33 0 0 1 1.33,-1.33 Z" />
++    </group>
++    <path android:fillColor="#FFFFFF" android:fillAlpha="1.0000" android:pathData="M32,47 H40 a7,7 0 0 1 7,7 V62 a7,7 0 0 1 -7,7 H32 a7,7 0 0 1 -7,-7 V54 a7,7 0 0 1 7,-7 Z" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="1.0000" android:pathData="M28.5,78.5 H67.5 a3.5,3.5 0 0 1 3.5,3.5 V82 a3.5,3.5 0 0 1 -3.5,3.5 H28.5 a3.5,3.5 0 0 1 -3.5,-3.5 V82 a3.5,3.5 0 0 1 3.5,-3.5 Z" />
++    <path android:fillColor="#FFFFFF" android:fillAlpha="1.0000" android:pathData="M28.5,93.5 H53.5 a3.5,3.5 0 0 1 3.5,3.5 V97 a3.5,3.5 0 0 1 -3.5,3.5 H28.5 a3.5,3.5 0 0 1 -3.5,-3.5 V97 a3.5,3.5 0 0 1 3.5,-3.5 Z" />
++</group>
++</vector>
+diff --git a/app/src/main/res/drawable/cards_f5_foreground.xml b/app/src/main/res/drawable/cards_f5_foreground.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/drawable/cards_f5_foreground.xml
+@@ -0,0 +1,2 @@
++<inset xmlns:android="http://schemas.android.com/apk/res/android"
++    android:drawable="@drawable/cards_f5_art" android:inset="22.414%" />
+diff --git a/app/src/main/res/mipmap/cards_f4.xml b/app/src/main/res/mipmap/cards_f4.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/mipmap/cards_f4.xml
+@@ -0,0 +1,5 @@
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item android:drawable="@android:color/white" />
++    <item android:drawable="@drawable/cards_f4_art"
++        android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp" />
++</layer-list>
+diff --git a/app/src/main/res/mipmap/cards_f5.xml b/app/src/main/res/mipmap/cards_f5.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/mipmap/cards_f5.xml
+@@ -0,0 +1,5 @@
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item android:drawable="@android:color/white" />
++    <item android:drawable="@drawable/cards_f5_art"
++        android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp" />
++</layer-list>
+diff --git a/app/src/main/res/mipmap-anydpi-v26/cards_f4.xml b/app/src/main/res/mipmap-anydpi-v26/cards_f4.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/mipmap-anydpi-v26/cards_f4.xml
+@@ -0,0 +1,4 @@
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@android:color/white" />
++    <foreground android:drawable="@drawable/cards_f4_foreground" />
++</adaptive-icon>
+diff --git a/app/src/main/res/mipmap-anydpi-v26/cards_f5.xml b/app/src/main/res/mipmap-anydpi-v26/cards_f5.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/mipmap-anydpi-v26/cards_f5.xml
+@@ -0,0 +1,4 @@
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@android:color/white" />
++    <foreground android:drawable="@drawable/cards_f5_foreground" />
++</adaptive-icon>

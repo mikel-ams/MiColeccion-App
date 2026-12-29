@@ -2,7 +2,10 @@ package com.example
 
 import com.example.ui.components.ExpressiveTransitions
 import com.example.ui.components.ExpressiveNavIcon
-import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.mutableIntStateOf
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -159,13 +162,12 @@ private enum class MainTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String,
-    val navDrawable: Int,
-    val iconRotation: Float
+    val navDrawable: Int
 ) {
-    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog", R.drawable.nav_library_big, 8f),
-    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse", R.drawable.nav_file_archive, -8f),
-    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients", R.drawable.nav_users, 0f),
-    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings", R.drawable.nav_settings, 24f)
+    CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog", R.drawable.nav_library_big),
+    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse", R.drawable.nav_file_archive),
+    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients", R.drawable.nav_users),
+    SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings", R.drawable.nav_settings)
 }
 
 private sealed interface SubRoute {
@@ -633,13 +635,24 @@ private fun MiColeccionRoot(
                                     Spacer(Modifier.height(16.dp))
                                     MainTab.entries.forEach { tab ->
                                         val selected = activeTab == tab
+                                        val railInteraction = remember { MutableInteractionSource() }
+                                        val railPressed by railInteraction.collectIsPressedAsState()
+                                        var railTapTrigger by remember { mutableIntStateOf(0) }
                                         NavigationRailItem(
                                             selected = selected,
-                                            onClick = { activeTab = tab },
+                                            interactionSource = railInteraction,
+                                            onClick = {
+                                                if (selected) railTapTrigger++ else activeTab = tab
+                                            },
                                             icon = {
-                                                Icon(
-                                                    painter = painterResource(tab.navDrawable),
-                                                    contentDescription = null
+                                                ExpressiveNavIcon(
+                                                    drawable = tab.navDrawable,
+                                                    selected = selected,
+                                                    tint = LocalContentColor.current,
+                                                    reduceMotion = com.example.ui.theme.LocalGlassSettings.current.reduceMotion,
+                                                    pressed = railPressed,
+                                                    tapTrigger = railTapTrigger,
+                                                    modifier = Modifier.size(24.dp)
                                                 )
                                             },
                                             label = { Text(tab.label) },
@@ -909,13 +922,14 @@ private fun MiColeccionRoot(
                                     selectedIcon = tab.selectedIcon,
                                     unselectedIcon = tab.unselectedIcon,
                                     testTag = tab.testTag,
-                                    iconContent = { isSelected, tint ->
+                                    iconContent = { isSelected, tint, pressed, tapTrigger ->
                                         ExpressiveNavIcon(
                                             drawable = tab.navDrawable,
                                             selected = isSelected,
                                             tint = tint,
                                             reduceMotion = reduceMotion,
-                                            rotation = tab.iconRotation,
+                                            pressed = pressed,
+                                            tapTrigger = tapTrigger,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }

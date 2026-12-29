@@ -62,6 +62,7 @@ import com.example.ui.theme.PriceMonoMedium
 import com.example.ui.theme.liquidGlass
 
 @OptIn(ExperimentalSharedTransitionApi::class)
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun Modifier.optionalSharedCardBounds(
     key: String,
@@ -75,8 +76,7 @@ fun Modifier.optionalSharedCardBounds(
         this@optionalSharedCardBounds.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "card_$key"),
             animatedVisibilityScope = animatedVisibilityScope,
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
-            clipInOverlayDuringTransition = OverlayClip(clipShape)
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
         )
     }
 }
@@ -95,7 +95,8 @@ fun Modifier.optionalSharedImageElement(
         this@optionalSharedImageElement.sharedElement(
             sharedContentState = rememberSharedContentState(key = "img_$key"),
             animatedVisibilityScope = animatedVisibilityScope,
-            clipInOverlayDuringTransition = OverlayClip(clipShape)
+            clipInOverlayDuringTransition = OverlayClip(clipShape),
+            zIndexInOverlay = 1f
         )
     }
 }
@@ -113,7 +114,27 @@ fun Modifier.optionalSharedTitleBounds(
         this@optionalSharedTitleBounds.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "title_$key"),
             animatedVisibilityScope = animatedVisibilityScope,
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
+            zIndexInOverlay = 2f
+        )
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.optionalSharedPartBounds(
+    key: String?,
+    part: String,
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedVisibilityScope: AnimatedVisibilityScope?
+): Modifier {
+    if (key == null || LocalGlassSettings.current.reduceMotion || sharedTransitionScope == null || animatedVisibilityScope == null) return this
+    return with(sharedTransitionScope) {
+        this@optionalSharedPartBounds.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "part_${key}_$part"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
+            zIndexInOverlay = 2f
         )
     }
 }
@@ -232,7 +253,7 @@ fun ConditionPill(condition: ProductCondition, modifier: Modifier = Modifier) {
     }
 }
 
-private fun extractProductHighlights(product: Product): List<String> {
+internal fun extractProductHighlights(product: Product): List<String> {
     val optionFeatures = product.options
         .flatMap { it.features }
         .map { it.trim() }
@@ -365,6 +386,7 @@ fun ExpressiveCarouselCard(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(10.dp)
+                .optionalSharedPartBounds(sharedKey, "condition", sharedTransitionScope, animatedVisibilityScope)
         )
         Column(
             modifier = Modifier
@@ -392,6 +414,7 @@ fun ExpressiveCarouselCard(
                         product.currency,
                         prefixFrom = product.hasMultiplePrices
                     ),
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
                     style = PriceMonoMedium,
                     color = Color(0xFFFFD8A6),
                     maxLines = 1
@@ -450,7 +473,7 @@ fun CatalogGridCard(
                     .padding(6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                ConditionPill(condition = product.condition)
+                ConditionPill(condition = product.condition, modifier = Modifier.optionalSharedPartBounds(sharedKey, "condition", sharedTransitionScope, animatedVisibilityScope))
             }
             if (product.options.isNotEmpty()) {
                 Surface(
@@ -460,6 +483,7 @@ fun CatalogGridCard(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
+                        .optionalSharedPartBounds(sharedKey, "options", sharedTransitionScope, animatedVisibilityScope)
                 ) {
                     Text(
                         text = "${product.options.size} opc.",
@@ -478,6 +502,7 @@ fun CatalogGridCard(
                 product.currency,
                 prefixFrom = product.hasMultiplePrices
             ),
+            modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
             style = PriceMonoLarge.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.primary,
             maxLines = 2
@@ -495,6 +520,7 @@ fun CatalogGridCard(
         if (highlights.isNotEmpty()) {
             Text(
                 text = highlights.take(3).joinToString(" · "),
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -503,6 +529,7 @@ fun CatalogGridCard(
         } else if (product.description.isNotBlank()) {
             Text(
                 text = product.description,
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -512,6 +539,7 @@ fun CatalogGridCard(
         // 4. Proveedor chip con icono y precio
         if (providerChips.isNotEmpty()) {
             FlowRow(
+                modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -524,7 +552,7 @@ fun CatalogGridCard(
                 }
             }
         }
-        AvailabilityBadge(status = product.availability, compact = true)
+        AvailabilityBadge(status = product.availability, modifier = Modifier.optionalSharedPartBounds(sharedKey, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
     }
 }
 
@@ -582,13 +610,14 @@ fun CatalogListRow(
                         product.currency,
                         prefixFrom = product.hasMultiplePrices
                     ),
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
                     style = PriceMonoLarge.copy(
                         fontSize = PriceMonoMedium.fontSize,
                         fontWeight = FontWeight.Bold
                     ),
                     color = MaterialTheme.colorScheme.primary
                 )
-                AvailabilityBadge(status = product.availability, compact = true)
+                AvailabilityBadge(status = product.availability, modifier = Modifier.optionalSharedPartBounds(sharedKey, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
             }
             // 2. Título
             Text(
@@ -608,6 +637,7 @@ fun CatalogListRow(
             if (detailLine.isNotBlank()) {
                 Text(
                     text = detailLine,
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -617,6 +647,7 @@ fun CatalogListRow(
             // 4. Proveedor chip con icono y precio
             if (providerChips.isNotEmpty()) {
                 FlowRow(
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -683,6 +714,7 @@ fun CatalogCompactRow(
                     product.currency,
                     prefixFrom = product.hasMultiplePrices
                 ),
+                modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
                 style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
@@ -705,6 +737,7 @@ fun CatalogCompactRow(
             if (line.isNotBlank()) {
                 Text(
                     text = line,
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "summary", sharedTransitionScope, animatedVisibilityScope),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -715,12 +748,13 @@ fun CatalogCompactRow(
             if (firstProvider != null) {
                 ProviderPriceChip(
                     providerName = firstProvider.first,
+                    modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                     price = firstProvider.second,
                     currency = product.currency
                 )
             }
         }
-        AvailabilityBadge(status = product.availability, compact = true)
+        AvailabilityBadge(status = product.availability, modifier = Modifier.optionalSharedPartBounds(sharedKey, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
     }
 }
 

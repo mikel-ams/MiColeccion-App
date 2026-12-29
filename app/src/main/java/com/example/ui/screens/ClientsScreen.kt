@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -104,6 +105,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.example.ui.components.optionalSharedPartBounds
+import com.example.ui.components.rememberExpressiveSheetClose
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -289,6 +295,7 @@ fun ClientsScreen(
     var isFabExpanded by remember { mutableStateOf(true) }
     var activeModal by remember { mutableStateOf<ClientsModalState>(ClientsModalState.None) }
     var showServiceCostsDialog by remember { mutableStateOf(false) }
+    var showServiceLinks by remember { mutableStateOf(false) }
 
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchOriginIsHeader by remember { mutableStateOf(false) }
@@ -784,6 +791,7 @@ fun ClientsScreen(
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onCopy = { viewModel.copyMessageFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -797,6 +805,7 @@ fun ClientsScreen(
                                 onOpenDetail = openDetail,
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -810,6 +819,7 @@ fun ClientsScreen(
                                 onOpenDetail = openDetail,
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -872,6 +882,7 @@ fun ClientsScreen(
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onCopy = { viewModel.copyMessageFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -885,6 +896,7 @@ fun ClientsScreen(
                                 onOpenDetail = openDetail,
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -898,6 +910,7 @@ fun ClientsScreen(
                                 onOpenDetail = openDetail,
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -960,6 +973,7 @@ fun ClientsScreen(
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onCopy = { viewModel.copyMessageFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -973,6 +987,7 @@ fun ClientsScreen(
                                 onOpenDetail = openDetail,
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -986,6 +1001,7 @@ fun ClientsScreen(
                                 onOpenDetail = openDetail,
                                 onWhatsApp = { viewModel.openWhatsAppFor(entry) },
                                 onRegisterPayment = openPaymentDialog,
+                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp)
                                     .then(sharedMod)
@@ -1080,6 +1096,12 @@ fun ClientsScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showServiceLinks = true },
+                        modifier = Modifier.testTag("clients_service_links_button")
+                    ) {
+                        Icon(Icons.Rounded.Link, contentDescription = "Configurar vínculos de servicios")
+                    }
                     AnimatedContent(
                         targetState = showSearchInHeader,
                         transitionSpec = {
@@ -1352,8 +1374,7 @@ fun ClientsScreen(
                             Modifier.sharedBounds(
                                 sharedContentState = rememberSharedContentState(key = "client_card_${detailTarget.stableKey}"),
                                 animatedVisibilityScope = this@AnimatedContent,
-                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp))
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
                             )
                         }
                     } else {
@@ -1393,7 +1414,8 @@ fun ClientsScreen(
                             paymentDateDraft = SubscriptionDateParser.formatDdMmYyyy(uiState.today)
                             paymentDateError = null
                         },
-                        cardModifier = cardSharedMod
+                        cardModifier = cardSharedMod,
+                        partModifier = { part -> Modifier.optionalSharedPartBounds("client_${detailTarget.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) }
                     )
                 }
 
@@ -1406,8 +1428,7 @@ fun ClientsScreen(
                             Modifier.sharedBounds(
                                 sharedContentState = rememberSharedContentState(key = "clients_new_client_fab"),
                                 animatedVisibilityScope = this@AnimatedContent,
-                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp))
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
                             )
                         }
                     } else {
@@ -1448,8 +1469,7 @@ fun ClientsScreen(
                             Modifier.sharedBounds(
                                 sharedContentState = rememberSharedContentState(key = "clients_status_modal_${modalState.initialTab.name}"),
                                 animatedVisibilityScope = this@AnimatedContent,
-                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp))
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
                             )
                         }
                     } else {
@@ -1501,7 +1521,26 @@ fun ClientsScreen(
             onDeleteCost = { name -> viewModel.removeServiceCost(context, name) },
             onSaveLink = { name, productId -> viewModel.saveServiceProductLink(context, name, productId) },
             onRemoveLink = { name -> viewModel.removeServiceProductLink(context, name) },
+            onOpenLinks = { showServiceCostsDialog = false; showServiceLinks = true },
             onDismiss = { showServiceCostsDialog = false }
+        )
+    }
+
+    if (showServiceLinks) {
+        ServiceLinksSheet(
+            serviceNames = uiState.allEntries.map { it.service } + uiState.serviceCosts.map { it.serviceName } +
+                uiState.serviceProductLinks.map { it.serviceName },
+            links = uiState.serviceProductLinks,
+            eligibleProducts = eligibleServiceProducts,
+            onSave = { service, productId ->
+                // Reconfirming the same product must not discard an existing price override.
+                val previous = uiState.serviceProductLinks.firstOrNull {
+                    it.normalizedKey == normalizeServiceKey(service) && it.productId == productId
+                }
+                viewModel.saveServiceProductLink(context, service, productId, previous?.overridePriceUsd)
+            },
+            onRemove = { viewModel.removeServiceProductLink(context, it) },
+            onDismiss = { showServiceLinks = false }
         )
     }
 
@@ -2093,7 +2132,8 @@ private fun CompactSubscriptionRow(
     onOpenDetail: () -> Unit,
     onWhatsApp: () -> Unit,
     onRegisterPayment: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    partModifier: @Composable (String) -> Modifier = { Modifier }
 ) {
     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
     val totalCup = SubscriptionPricing.totalCup(entry.amountUsd, entry.kind, baseRateCup, clientSurchargeCup)
@@ -2123,9 +2163,9 @@ private fun CompactSubscriptionRow(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    modifier = Modifier.weight(1f, fill = false).then(partModifier("name"))
                 )
-                Surface(color = badgeBg, shape = CircleShape) {
+                Surface(color = badgeBg, shape = CircleShape, modifier = partModifier("status")) {
                     Row(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2204,7 +2244,8 @@ private fun SummarySubscriptionRow(
     onOpenDetail: () -> Unit,
     onWhatsApp: () -> Unit,
     onRegisterPayment: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    partModifier: @Composable (String) -> Modifier = { Modifier }
 ) {
     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
     val totalCup = SubscriptionPricing.totalCup(entry.amountUsd, entry.kind, baseRateCup, clientSurchargeCup)
@@ -2226,12 +2267,13 @@ private fun SummarySubscriptionRow(
         ) {
             Text(
                 text = entry.clientName.ifBlank { entry.service },
+                modifier = partModifier("name"),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Surface(color = badgeBg, shape = CircleShape) {
+            Surface(color = badgeBg, shape = CircleShape, modifier = partModifier("status")) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2255,12 +2297,14 @@ private fun SummarySubscriptionRow(
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = SubscriptionPricing.formatUsd(entry.amountUsd),
+                modifier = partModifier("usd"),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (totalCup != null) {
                 Text(
                     text = SubscriptionPricing.formatCup(totalCup),
+                    modifier = partModifier("cup"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -2307,7 +2351,8 @@ private fun SubscriptionEntryCard(
     onWhatsApp: () -> Unit,
     onCopy: () -> Unit,
     onRegisterPayment: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    partModifier: @Composable (String) -> Modifier = { Modifier }
 ) {
     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
 
@@ -2332,6 +2377,7 @@ private fun SubscriptionEntryCard(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = entry.clientName.ifBlank { entry.service },
+                    modifier = partModifier("name"),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -2339,6 +2385,7 @@ private fun SubscriptionEntryCard(
                 )
                 Text(
                     text = entry.service.ifBlank { "Suscripción" },
+                    modifier = partModifier("service"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -2348,6 +2395,7 @@ private fun SubscriptionEntryCard(
             Spacer(Modifier.width(8.dp))
             Surface(
                 color = badgeBg,
+                modifier = partModifier("status"),
                 shape = CircleShape
             ) {
                 Row(
@@ -2374,6 +2422,7 @@ private fun SubscriptionEntryCard(
             if (entry.accountEmail.isNotBlank()) {
                 Text(
                     text = entry.accountEmail,
+                    modifier = partModifier("email"),
                     style = TechMonoStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -2409,6 +2458,7 @@ private fun SubscriptionEntryCard(
                 Column {
                     Text(
                         text = SubscriptionPricing.formatUsd(entry.amountUsd),
+                        modifier = partModifier("usd"),
                         style = PriceMonoMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -2424,6 +2474,7 @@ private fun SubscriptionEntryCard(
                 }
                 Text(
                     text = SubscriptionPricing.formatCup(totalCup),
+                    modifier = partModifier("cup"),
                     style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -2487,7 +2538,8 @@ private fun ClientDetailModalOverlay(
     onSendInvoice: () -> Unit,
     onCopyMessage: () -> Unit,
     onRegisterPayment: () -> Unit,
-    cardModifier: Modifier = Modifier
+    cardModifier: Modifier = Modifier,
+    partModifier: @Composable (String) -> Modifier = { Modifier }
 ) {
     val (badgeFg, badgeBg, badgeIcon, badgeText) = resolveStatusBadge(entry, today)
     val appliedRate = SubscriptionPricing.applicableRateCup(entry.kind, baseRateCup, clientSurchargeCup)
@@ -2562,11 +2614,13 @@ private fun ClientDetailModalOverlay(
                     }
                     Text(
                         text = entry.clientName.ifBlank { entry.service },
+                        modifier = partModifier("name"),
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = entry.service.ifBlank { "Suscripción" },
+                        modifier = partModifier("service"),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -2609,7 +2663,7 @@ private fun ClientDetailModalOverlay(
                 }
             }
 
-            Surface(color = badgeBg, shape = CircleShape) {
+            Surface(color = badgeBg, shape = CircleShape, modifier = partModifier("status")) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2674,6 +2728,7 @@ private fun ClientDetailModalOverlay(
                             )
                             Text(
                                 text = entry.accountEmail,
+                                modifier = partModifier("email"),
                                 style = TechMonoStyle,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -2697,6 +2752,7 @@ private fun ClientDetailModalOverlay(
                     Column {
                         Text(
                             text = SubscriptionPricing.formatUsd(entry.amountUsd),
+                            modifier = partModifier("usd"),
                             style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -2712,6 +2768,7 @@ private fun ClientDetailModalOverlay(
                     }
                     Text(
                         text = SubscriptionPricing.formatCupSpaceSeparated(totalCup),
+                        modifier = partModifier("cup"),
                         style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -2820,6 +2877,7 @@ private fun ServiceCostsDialog(
     onDeleteCost: (String) -> Unit,
     onSaveLink: (String, String) -> Unit,
     onRemoveLink: (String) -> Unit,
+    onOpenLinks: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var serviceNameDraft by remember { mutableStateOf("") }
@@ -2852,6 +2910,14 @@ private fun ServiceCostsDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                FilledTonalButton(
+                    onClick = onOpenLinks,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Link, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Configurar vínculos de servicios")
+                }
                 OutlinedTextField(
                     value = serviceNameDraft,
                     onValueChange = {
@@ -3122,5 +3188,220 @@ private fun ServiceCostsDialog(
             }
         }
     )
+}
+
+
+/** Review explicit links independently of provider costs; suggestions are not persisted until confirmed. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ServiceLinksSheet(
+    serviceNames: List<String>,
+    links: List<ServiceProductLink>,
+    eligibleProducts: List<EligibleServiceProduct>,
+    onSave: (String, String) -> Unit,
+    onRemove: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val closeSheet = rememberExpressiveSheetClose(sheetState)
+    val names = remember(serviceNames) {
+        serviceNames.map { it.trim() }.filter { it.isNotBlank() }
+            .distinctBy(::normalizeServiceKey).sortedBy(::normalizeServiceKey)
+    }
+    val byId = remember(eligibleProducts) { eligibleProducts.associateBy { it.product.id } }
+    val byService = remember(links) { links.associateBy { it.normalizedKey } }
+    var query by remember { mutableStateOf("") }
+    var selectedService by remember { mutableStateOf<String?>(null) }
+    var draftProduct by remember { mutableStateOf<String?>(null) }
+    var productQuery by remember { mutableStateOf("") }
+    var confirmRemoval by remember { mutableStateOf(false) }
+
+    val service = selectedService
+    val manual = service?.let { byService[normalizeServiceKey(it)] }
+    val confirmed = names.count { byService[normalizeServiceKey(it)]?.productId?.let { id -> id in byId } == true }
+    val visibleNames = names.filter { normalizeServiceKey(it).contains(normalizeServiceKey(query)) }
+    val visibleProducts = eligibleProducts.filter {
+        normalizeServiceKey(it.product.name + " " + it.groupPath).contains(normalizeServiceKey(productQuery))
+    }
+
+    BackHandler(enabled = service != null) {
+        selectedService = null
+        confirmRemoval = false
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (service != null) {
+                    IconButton(onClick = { selectedService = null; confirmRemoval = false }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver a servicios")
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(service ?: "Vínculos de servicios", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        if (service == null) "$confirmed de ${names.size} confirmados" else "Elige el producto del catálogo y confirma el vínculo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { closeSheet(onDismiss) }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar configuración")
+                }
+            }
+
+            if (service == null) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Buscar servicio") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    if (visibleNames.isEmpty()) {
+                        item { Text(if (names.isEmpty()) "Aún no hay servicios registrados." else "No hay coincidencias.") }
+                    }
+                    items(visibleNames, key = { normalizeServiceKey(it) }) { name ->
+                        val link = byService[normalizeServiceKey(name)]
+                        val linkedProduct = link?.let { byId[it.productId] }
+                        val suggestion = if (link == null) ServiceProductMatcher.autoMatch(name, eligibleProducts) else null
+                        val status = when {
+                            linkedProduct != null -> "Confirmado"
+                            link != null -> "Revisar: producto no disponible"
+                            suggestion != null -> "Sugerencia sin confirmar"
+                            else -> "Sin vínculo"
+                        }
+                        Surface(
+                            onClick = {
+                                selectedService = name
+                                draftProduct = linkedProduct?.product?.id ?: suggestion?.product?.id
+                                productQuery = ""
+                                confirmRemoval = false
+                            },
+                            color = if (linkedProduct != null) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    if (linkedProduct != null) Icons.Rounded.CheckCircle else Icons.Rounded.Link,
+                                    contentDescription = null
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(name, style = MaterialTheme.typography.titleMedium)
+                                    Text(status, style = MaterialTheme.typography.labelMedium,
+                                        color = if (link != null && linkedProduct == null) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    (linkedProduct ?: suggestion)?.let { match ->
+                                        Text(match.product.name + " · " + match.groupPath, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                Icon(Icons.Rounded.Edit, contentDescription = null)
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (manual != null && byId[manual.productId] == null) {
+                    Text("El producto vinculado ya no está disponible en los grupos admitidos. Selecciona otro o elimina el vínculo.",
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+                OutlinedTextField(
+                    value = productQuery,
+                    onValueChange = { productQuery = it },
+                    label = { Text("Buscar producto o grupo") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                draftProduct?.let { id ->
+                    byId[id]?.let { chosen ->
+                        Text("Selección: ${chosen.product.name}", style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary)
+                        Text(chosen.groupPath, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    if (visibleProducts.isEmpty()) {
+                        item {
+                            Text(if (eligibleProducts.isEmpty()) "No hay productos en Cuentas, Streaming o sus subgrupos." else "No hay coincidencias.")
+                        }
+                    }
+                    items(visibleProducts, key = { it.product.id }) { candidate ->
+                        val active = draftProduct == candidate.product.id
+                        Surface(
+                            onClick = { draftProduct = candidate.product.id; confirmRemoval = false },
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(if (active) 24.dp else 14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                androidx.compose.material3.RadioButton(selected = active, onClick = null)
+                                Column(Modifier.weight(1f)) {
+                                    Text(candidate.product.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(candidate.groupPath, style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        com.example.domain.logic.PriceFormatter.format(candidate.product.displayPrice, candidate.product.currency),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (confirmRemoval) {
+                    Text("¿Eliminar el vínculo manual de $service? Las sugerencias automáticas seguirán disponibles.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { confirmRemoval = false }, modifier = Modifier.weight(1f)) { Text("Cancelar") }
+                        Button(onClick = { onRemove(service); selectedService = null; confirmRemoval = false },
+                            modifier = Modifier.weight(1f)) { Text("Eliminar") }
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            val id = draftProduct
+                            if (id != null && id in byId) {
+                                onSave(service, id)
+                                selectedService = null
+                            }
+                        },
+                        enabled = draftProduct?.let { it in byId } == true,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("service_link_confirm")
+                    ) { Text("Confirmar vínculo") }
+                    if (manual != null) {
+                        TextButton(onClick = { confirmRemoval = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Quitar vínculo manual", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
 }
 

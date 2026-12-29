@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
@@ -12,6 +14,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.ui.components.ExpressiveTransitions
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.ui.components.optionalSharedPartBounds
 import com.example.ui.components.optionalSharedCardBounds
 import com.example.ui.theme.LocalGlassSettings
 import android.app.Activity
@@ -264,6 +268,7 @@ fun SettingsAndGeminiScreen(
         Triple("services", "Gestión y Suscripciones", Icons.Rounded.People),
         Triple("diagnostics", "Diagnóstico local", Icons.Rounded.Memory)
     )
+    val menuScrollState = rememberScrollState()
     BackHandler(enabled = activeSection != null) { activeSection = null }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -276,7 +281,7 @@ fun SettingsAndGeminiScreen(
                 },
                 label = "settings_shared_sections"
             ) { section ->
-                val scrollState = rememberScrollState()
+                val scrollState = if (section == null) menuScrollState else rememberScrollState()
                 val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
                 if (section == activeSection) ReportBottomBlurVisibility("SETTINGS", bottomBlurVisibility)
                 Column(
@@ -314,11 +319,9 @@ fun SettingsAndGeminiScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(12.dp).size(24.dp))
-                                    }
-                                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    SettingSectionIcon(id, icon, this@SharedTransitionLayout, this@AnimatedContent)
+                                    Text(title, style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f).optionalSharedPartBounds("settings_$id", "heading", this@SharedTransitionLayout, this@AnimatedContent))
                                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
@@ -330,11 +333,12 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_appearance", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Apariencia y accesibilidad", style = MaterialTheme.typography.titleLarge)
+                SettingSectionHeading("appearance", "Apariencia y accesibilidad", Icons.Rounded.Palette, this@SharedTransitionLayout, this@AnimatedContent)
+                com.example.LauncherIconPicker()
                 SegmentedSlider(
                     options = ThemeMode.entries,
                     selected = prefs.themeMode,
@@ -465,15 +469,12 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_folder", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val hasFolder = !prefs.workspaceFolderUri.isNullOrBlank()
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Carpeta de trabajo", style = MaterialTheme.typography.titleLarge)
-                }
+                SettingSectionHeading("folder", "Carpeta de trabajo", Icons.Rounded.FolderOpen, this@SharedTransitionLayout, this@AnimatedContent)
                 Text(
                     text = if (hasFolder) {
                         "Vinculada: ${prefs.workspaceFolderName ?: "Carpeta seleccionada"}"
@@ -550,14 +551,11 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_backup", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Datos y respaldo ZIP", style = MaterialTheme.typography.titleLarge)
-                }
+                SettingSectionHeading("backup", "Datos y respaldo ZIP", Icons.Rounded.FolderZip, this@SharedTransitionLayout, this@AnimatedContent)
                 Text(
                     "Compatible con la estructura datos/ v1.13.3 (config JSON, fichas .md e imágenes WebP).",
                     style = MaterialTheme.typography.bodySmall,
@@ -592,14 +590,11 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_gemini", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Gemini IA y bóveda biométrica", style = MaterialTheme.typography.titleLarge)
-                }
+                SettingSectionHeading("gemini", "Gemini IA y bóveda biométrica", Icons.Rounded.AutoAwesome, this@SharedTransitionLayout, this@AnimatedContent)
                 Text(
                     "Opcional. Tu API key se cifra localmente con Android Keystore (AES-256-GCM) y queda excluida de copias en la nube. Palette API funciona siempre offline.",
                     style = MaterialTheme.typography.bodySmall,
@@ -769,14 +764,11 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_groups", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Grupos y orden", style = MaterialTheme.typography.titleLarge)
-                }
+                SettingSectionHeading("groups", "Grupos y subgrupos", Icons.Rounded.Groups, this@SharedTransitionLayout, this@AnimatedContent)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = newGroupInput,
@@ -958,14 +950,11 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_providers", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Proveedores", style = MaterialTheme.typography.titleLarge)
-                }
+                SettingSectionHeading("providers", "Proveedores", Icons.Rounded.Storefront, this@SharedTransitionLayout, this@AnimatedContent)
                 OutlinedTextField(
                     value = newProviderInput,
                     onValueChange = { newProviderInput = it },
@@ -1019,14 +1008,11 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_services", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.People, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Gestión y Suscripciones", style = MaterialTheme.typography.titleLarge)
-                }
+                SettingSectionHeading("services", "Gestión y Suscripciones", Icons.Rounded.People, this@SharedTransitionLayout, this@AnimatedContent)
                 Text(
                     text = "Conecta tu cuenta de Google para acceder directamente a la pestaña Subscriptores. Al registrar pagos solo se modifica la columna D (la fórmula de la columna E queda intacta).",
                     style = MaterialTheme.typography.bodySmall,
@@ -1369,7 +1355,7 @@ fun SettingsAndGeminiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .optionalSharedCardBounds("settings_diagnostics", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .liquidGlass(shape = RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1378,9 +1364,8 @@ fun SettingsAndGeminiScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Diagnóstico local", style = MaterialTheme.typography.titleLarge)
+                    Box(Modifier.weight(1f)) {
+                        SettingSectionHeading("diagnostics", "Diagnóstico local", Icons.Rounded.Memory, this@SharedTransitionLayout, this@AnimatedContent)
                     }
                     IconButton(
                         enabled = !isDiagnosticsBusy,
@@ -1488,6 +1473,40 @@ fun SettingsAndGeminiScreen(
                 windowInsets = WindowInsets(0, 0, 0, 0)
             )
         }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SettingSectionIcon(
+    id: String,
+    icon: ImageVector,
+    sharedScope: SharedTransitionScope,
+    visibilityScope: AnimatedVisibilityScope
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.optionalSharedPartBounds("settings_$id", "icon", sharedScope, visibilityScope)
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(12.dp).size(24.dp))
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SettingSectionHeading(
+    id: String,
+    title: String,
+    icon: ImageVector,
+    sharedScope: SharedTransitionScope,
+    visibilityScope: AnimatedVisibilityScope
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingSectionIcon(id, icon, sharedScope, visibilityScope)
+        Text(title, style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.optionalSharedPartBounds("settings_$id", "heading", sharedScope, visibilityScope))
     }
 }
 

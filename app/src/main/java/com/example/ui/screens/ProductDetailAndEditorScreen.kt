@@ -124,6 +124,8 @@ import com.example.ui.components.ProductCoverImage
 import com.example.ui.components.ProgressiveBottomBlurBand
 import com.example.ui.components.ProviderPriceChip
 import com.example.ui.components.SegmentedSlider
+import com.example.ui.components.optionalSharedPartBounds
+import com.example.ui.components.extractProductHighlights
 import com.example.ui.components.optionalSharedCardBounds
 import com.example.ui.components.optionalSharedImageElement
 import com.example.ui.components.optionalSharedTitleBounds
@@ -169,6 +171,7 @@ fun ProductDetailScreen(
     val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
     val edgeBg = MaterialTheme.colorScheme.background
+    val galleryImages = remember(product.images) { product.images.sortedBy { it.sortOrder } }
 
     val rootCardMod = if (sharedSourceKey != null) {
         Modifier
@@ -178,7 +181,7 @@ fun ProductDetailScreen(
         Modifier.fillMaxSize()
     }
 
-    Box(modifier = rootCardMod) {
+    Box(modifier = rootCardMod.background(edgeBg)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -190,8 +193,8 @@ fun ProductDetailScreen(
         ) {
             // Expressive M3 Centered Hero Carousel for multi-image gallery
             val heroShape = RoundedCornerShape(26.dp)
-            if (product.images.size > 1) {
-                val galleryState = rememberCarouselState { product.images.size }
+            if (galleryImages.size > 1) {
+                val galleryState = rememberCarouselState { galleryImages.size }
                 HorizontalCenteredHeroCarousel(
                     state = galleryState,
                     itemSpacing = 10.dp,
@@ -200,7 +203,7 @@ fun ProductDetailScreen(
                         .fillMaxWidth()
                         .height(268.dp)
                 ) { index ->
-                    val img = product.images[index]
+                    val img = galleryImages[index]
                     val imgMod = if (index == 0 && sharedSourceKey != null) {
                         Modifier
                             .fillMaxSize()
@@ -247,8 +250,8 @@ fun ProductDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ConditionPill(product.condition)
-                AvailabilityBadge(product.availability)
+                ConditionPill(product.condition, modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "condition", sharedTransitionScope, animatedVisibilityScope))
+                AvailabilityBadge(product.availability, modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "availability", sharedTransitionScope, animatedVisibilityScope))
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape) {
                     Text(
                         text = product.modality.label,
@@ -265,6 +268,7 @@ fun ProductDetailScreen(
                     product.currency,
                     prefixFrom = product.hasMultiplePrices
                 ),
+                modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "price", sharedTransitionScope, animatedVisibilityScope),
                 style = PriceMonoLarge.copy(fontSize = PriceMonoLarge.fontSize * 1.15f),
                 color = MaterialTheme.colorScheme.primary
             )
@@ -280,9 +284,19 @@ fun ProductDetailScreen(
                 }
             )
 
+            val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
+            if (highlights.isNotEmpty()) {
+                Text(
+                    text = highlights.joinToString(" · "),
+                    modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "summary", sharedTransitionScope, animatedVisibilityScope),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (product.description.isNotBlank()) {
                 Text(
                     text = product.description,
+                    modifier = if (highlights.isEmpty()) Modifier.optionalSharedPartBounds(sharedSourceKey, "summary", sharedTransitionScope, animatedVisibilityScope) else Modifier,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -342,10 +356,19 @@ fun ProductDetailScreen(
 
             if (product.modality != CommercialModality.SINGLE_PRICE && product.options.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (product.modality == CommercialModality.PLANS) "Planes / Perfiles" else "Variantes",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (product.modality == CommercialModality.PLANS) "Planes / Perfiles" else "Variantes",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Surface(
+                            modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "options", sharedTransitionScope, animatedVisibilityScope),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape
+                        ) {
+                            Text("${product.options.size} opc.", modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     product.options.forEach { opt ->
                         Column(
                             modifier = Modifier
@@ -387,6 +410,7 @@ fun ProductDetailScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Proveedores", style = MaterialTheme.typography.titleMedium)
                     FlowRow(
+                        modifier = Modifier.optionalSharedPartBounds(sharedSourceKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {

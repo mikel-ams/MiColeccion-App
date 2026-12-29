@@ -141,6 +141,7 @@ import com.example.ui.components.rememberBottomScrollBlurFactor
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.optionalSharedCardBounds
 import com.example.ui.components.optionalSharedImageElement
+import com.example.ui.components.optionalSharedPartBounds
 import com.example.ui.components.optionalSharedTitleBounds
 import com.example.ui.theme.LocalGlassSettings
 import com.example.ui.theme.PriceMonoMedium
@@ -770,11 +771,12 @@ fun CatalogHomeScreen(
                                                 suggestion.product.currency,
                                                 prefixFrom = suggestion.product.hasMultiplePrices
                                             ),
+                                            modifier = Modifier.optionalSharedPartBounds(key, "price", sharedTransitionScope, animatedVisibilityScope),
                                             style = PriceMonoMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
-                                    AvailabilityBadge(status = suggestion.product.availability, compact = true)
+                                    AvailabilityBadge(status = suggestion.product.availability, modifier = Modifier.optionalSharedPartBounds(key, "availability", sharedTransitionScope, animatedVisibilityScope), compact = true)
                                 }
                             }
                         }

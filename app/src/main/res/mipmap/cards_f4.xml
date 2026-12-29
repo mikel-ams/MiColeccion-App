@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@android:color/white" />
+    <item android:drawable="@drawable/cards_f4_art"
+        android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp" />
+</layer-list>
