@@ -1,19 +1,27 @@
 package com.example
 
 import android.app.Application
+import androidx.work.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.AppContainer
+import com.example.worker.SubscriptionAlertScheduler
+import com.example.worker.SubscriptionAlertWorker
 
-class MiColeccionApp : Application(), ImageLoaderFactory {
+class MiColeccionApp : Application(), ImageLoaderFactory, Configuration.Provider {
     lateinit var container: AppContainer
         private set
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        SubscriptionAlertWorker.ensureChannel(this)
+        SubscriptionAlertScheduler.scheduleDailyMorningCheck(this)
     }
 
     override fun newImageLoader(): ImageLoader {

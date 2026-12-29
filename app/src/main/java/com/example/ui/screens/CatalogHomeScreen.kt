@@ -136,6 +136,8 @@ import com.example.ui.components.DailyGlowCard
 import com.example.ui.components.ExpressiveCarouselCard
 import com.example.ui.components.FloatingTopBlurHeader
 import com.example.ui.components.ProductCoverImage
+import com.example.ui.components.ReportBottomBlurVisibility
+import com.example.ui.components.rememberBottomScrollBlurFactor
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.optionalSharedCardBounds
 import com.example.ui.components.optionalSharedImageElement
@@ -370,6 +372,10 @@ fun CatalogHomeScreen(
             windowInsets = WindowInsets(0, 0, 0, 0)
         )
     }
+
+    val listBottomBlurFactor = rememberBottomScrollBlurFactor(listState)
+    val bottomBlurVisibility = if (uiState.isLoading || uiState.isEmptyCatalog) 0f else listBottomBlurFactor
+    ReportBottomBlurVisibility(screenKey = "CATALOG", visibility = bottomBlurVisibility)
 
     if (uiState.isLoading) {
         Box(modifier = modifier.fillMaxSize()) {
@@ -701,7 +707,7 @@ fun CatalogHomeScreen(
                     DailyGlowCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -918,6 +924,7 @@ fun CatalogHomeScreen(
                                         product = product,
                                         mediaStorage = mediaStorage,
                                         onClick = { onOpenProduct(product, key) },
+                                        providers = uiState.providers,
                                         sharedKey = key,
                                         sharedTransitionScope = sharedTransitionScope,
                                         animatedVisibilityScope = animatedVisibilityScope,
@@ -944,6 +951,7 @@ fun CatalogHomeScreen(
                                     product = product,
                                     mediaStorage = mediaStorage,
                                     onClick = { onOpenProduct(product, key) },
+                                    providers = uiState.providers,
                                     sharedKey = key,
                                     sharedTransitionScope = sharedTransitionScope,
                                     animatedVisibilityScope = animatedVisibilityScope,
@@ -992,6 +1000,7 @@ fun CatalogHomeScreen(
                                     product = product,
                                     mediaStorage = mediaStorage,
                                     onClick = { onOpenProduct(product, key) },
+                                    providers = uiState.providers,
                                     sharedKey = key,
                                     sharedTransitionScope = sharedTransitionScope,
                                     animatedVisibilityScope = animatedVisibilityScope,
@@ -1359,6 +1368,7 @@ fun CatalogHomeScreen(
                                         CatalogCompactRow(
                                             product = product,
                                             mediaStorage = mediaStorage,
+                                            providers = uiState.providers,
                                             onClick = {
                                                 onCommitQuery(activeQuery)
                                                 keyboardController?.hide()

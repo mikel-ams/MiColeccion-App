@@ -189,7 +189,7 @@ class ZipAndMuseViewModel(
             } else {
                 if (pIds.size >= CatalogLimits.MAX_MUSE_PRODUCTS) {
                     return@update state.copy(
-                        errorMessage = "Límite máximo de Muse: ${CatalogLimits.MAX_MUSE_PRODUCTS} productos por paquete."
+                        errorMessage = "Límite máximo de Zips: ${CatalogLimits.MAX_MUSE_PRODUCTS} productos por paquete."
                     )
                 }
                 pIds.add(product.id)
@@ -215,7 +215,7 @@ class ZipAndMuseViewModel(
             } else {
                 if (product.id !in pIds && pIds.size >= CatalogLimits.MAX_MUSE_PRODUCTS) {
                     return@update state.copy(
-                        errorMessage = "Límite máximo de Muse: ${CatalogLimits.MAX_MUSE_PRODUCTS} productos por paquete."
+                        errorMessage = "Límite máximo de Zips: ${CatalogLimits.MAX_MUSE_PRODUCTS} productos por paquete."
                     )
                 }
                 oIds.add(optionId)
@@ -242,7 +242,7 @@ class ZipAndMuseViewModel(
                 selectedOptionIds = oIds,
                 previewMarkdown = museGenerator.buildUnifiedPreview(capped, oIds),
                 statusMessage = if (wasCapped) {
-                    "Seleccionados los primeros ${CatalogLimits.MAX_MUSE_PRODUCTS} productos (límite Muse)."
+                    "Seleccionados los primeros ${CatalogLimits.MAX_MUSE_PRODUCTS} productos (límite de Zips)."
                 } else null,
                 errorMessage = null
             )
@@ -317,7 +317,7 @@ class ZipAndMuseViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _museState.update { it.copy(isGenerating = false, errorMessage = e.message ?: "Error al generar el ZIP Muse.") }
+                _museState.update { it.copy(isGenerating = false, errorMessage = e.message ?: "Error al generar el paquete en Zips.") }
             }
         }
     }

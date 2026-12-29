@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +52,7 @@ import coil.request.ImageRequest
 import com.example.data.local.MediaStorageManager
 import com.example.domain.logic.PriceFormatter
 import com.example.domain.model.AvailabilityStatus
+import com.example.domain.model.CatalogProvider
 import com.example.domain.model.Product
 import com.example.domain.model.ProductCondition
 import com.example.ui.theme.LocalGlassSettings
@@ -230,6 +232,76 @@ fun ConditionPill(condition: ProductCondition, modifier: Modifier = Modifier) {
     }
 }
 
+private fun extractProductHighlights(product: Product): List<String> {
+    val optionFeatures = product.options
+        .flatMap { it.features }
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    val tags = product.tags
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    return (optionFeatures + tags).distinctBy { it.lowercase() }
+}
+
+private fun resolveProviderChips(
+    product: Product,
+    providers: List<CatalogProvider>
+): List<Pair<String, Double?>> {
+    val providerLookup = providers.associateBy { it.id }
+    val fromPrices = product.providerPrices.mapNotNull { pp ->
+        val resolvedName = pp.providerName.ifBlank {
+            providerLookup[pp.providerId]?.name.orEmpty()
+        }.trim()
+        if (resolvedName.isEmpty() && pp.price <= 0.0) null
+        else (resolvedName.ifBlank { "Proveedor" } to pp.price.takeIf { it > 0.0 })
+    }
+    if (fromPrices.isNotEmpty()) return fromPrices
+    return product.providerIds.mapNotNull { pid ->
+        val name = providerLookup[pid]?.name?.trim().orEmpty()
+        if (name.isEmpty()) null else (name to null)
+    }
+}
+
+@Composable
+fun ProviderPriceChip(
+    providerName: String,
+    price: Double?,
+    currency: String,
+    modifier: Modifier = Modifier
+) {
+    val label = if (price != null && price > 0.0) {
+        "$providerName · ${PriceFormatter.format(price, currency)}"
+    } else {
+        providerName
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = CircleShape,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Storefront,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 /**
  * Expressive M3 Carousel card with full-bleed cover image, bottom readability scrim,
  * condition badge, crisp high-contrast title/price, and shared-element support.
@@ -336,12 +408,18 @@ fun CatalogGridCard(
     mediaStorage: MediaStorageManager,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    providers: List<CatalogProvider> = emptyList(),
     sharedKey: String = "grid_${product.id}",
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val shape = RoundedCornerShape(22.dp)
     val imgShape = RoundedCornerShape(16.dp)
+    val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
+    val providerChips = remember(product.providerPrices, product.providerIds, providers) {
+        resolveProviderChips(product, providers)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -349,7 +427,8 @@ fun CatalogGridCard(
             .liquidGlass(shape = shape, borderWidth = 1.dp)
             .testTag("product_card_${product.id}")
             .clickable(onClick = onClick)
-            .padding(10.dp)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             modifier = Modifier
@@ -391,7 +470,19 @@ fun CatalogGridCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(2.dp))
+        // 1. Precio
+        Text(
+            text = PriceFormatter.format(
+                product.displayPrice,
+                product.currency,
+                prefixFrom = product.hasMultiplePrices
+            ),
+            style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1
+        )
+        // 2. Título
         Text(
             text = product.name,
             style = MaterialTheme.typography.titleMedium,
@@ -400,68 +491,62 @@ fun CatalogGridCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.optionalSharedTitleBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope)
         )
-        product.groupName?.let {
+        // 3. Features y Características
+        if (highlights.isNotEmpty()) {
             Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
+                text = highlights.take(3).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else if (product.description.isNotBlank()) {
+            Text(
+                text = product.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = PriceFormatter.format(
-                product.displayPrice,
-                product.currency,
-                prefixFrom = product.hasMultiplePrices
-            ),
-            style = PriceMonoMedium,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        AvailabilityBadge(status = product.availability, compact = true)
-        if (product.tags.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
+        // 4. Proveedor chip con icono y precio
+        if (providerChips.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                product.tags.take(2).forEach { tag ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = tag,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                providerChips.take(2).forEach { (name, price) ->
+                    ProviderPriceChip(
+                        providerName = name,
+                        price = price,
+                        currency = product.currency
+                    )
                 }
             }
         }
+        AvailabilityBadge(status = product.availability, compact = true)
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun CatalogListRow(
     product: Product,
     mediaStorage: MediaStorageManager,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    providers: List<CatalogProvider> = emptyList(),
     sharedKey: String = "list_${product.id}",
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val rowShape = RoundedCornerShape(20.dp)
     val thumbShape = RoundedCornerShape(14.dp)
+    val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
+    val providerChips = remember(product.providerPrices, product.providerIds, providers) {
+        resolveProviderChips(product, providers)
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -477,37 +562,16 @@ fun CatalogListRow(
             contentDescription = product.name,
             mediaStorage = mediaStorage,
             modifier = Modifier
-                .size(76.dp)
+                .size(82.dp)
                 .clip(thumbShape)
                 .optionalSharedImageElement(sharedKey, sharedTransitionScope, animatedVisibilityScope, thumbShape)
         )
         Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ConditionPill(condition = product.condition)
-                product.groupName?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = product.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.optionalSharedTitleBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope)
-            )
-            Spacer(modifier = Modifier.height(4.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            // 1. Precio
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -518,10 +582,52 @@ fun CatalogListRow(
                         product.currency,
                         prefixFrom = product.hasMultiplePrices
                     ),
-                    style = PriceMonoLarge.copy(fontSize = PriceMonoMedium.fontSize),
+                    style = PriceMonoLarge.copy(
+                        fontSize = PriceMonoMedium.fontSize,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = MaterialTheme.colorScheme.primary
                 )
                 AvailabilityBadge(status = product.availability, compact = true)
+            }
+            // 2. Título
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.optionalSharedTitleBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope)
+            )
+            // 3. Features y Características
+            val detailLine = when {
+                highlights.isNotEmpty() -> highlights.take(4).joinToString(" · ")
+                product.description.isNotBlank() -> product.description
+                else -> product.groupName.orEmpty()
+            }
+            if (detailLine.isNotBlank()) {
+                Text(
+                    text = detailLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            // 4. Proveedor chip con icono y precio
+            if (providerChips.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    providerChips.take(2).forEach { (name, price) ->
+                        ProviderPriceChip(
+                            providerName = name,
+                            price = price,
+                            currency = product.currency
+                        )
+                    }
+                }
             }
         }
     }
@@ -534,12 +640,18 @@ fun CatalogCompactRow(
     mediaStorage: MediaStorageManager,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    providers: List<CatalogProvider> = emptyList(),
     sharedKey: String = "compact_${product.id}",
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val compactShape = RoundedCornerShape(16.dp)
     val compactImgShape = RoundedCornerShape(10.dp)
+    val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
+    val firstProvider = remember(product.providerPrices, product.providerIds, providers) {
+        resolveProviderChips(product, providers).firstOrNull()
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -547,7 +659,7 @@ fun CatalogCompactRow(
             .liquidGlass(shape = compactShape, borderWidth = 0.85.dp)
             .testTag("product_compact_${product.id}")
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -556,41 +668,15 @@ fun CatalogCompactRow(
             contentDescription = product.name,
             mediaStorage = mediaStorage,
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(compactImgShape)
                 .optionalSharedImageElement(sharedKey, sharedTransitionScope, animatedVisibilityScope, compactImgShape)
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = product.name,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.optionalSharedTitleBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope)
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = product.condition.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                product.groupName?.let {
-                    Text(
-                        text = "· $it",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-        Column(horizontalAlignment = Alignment.End) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            // 1. Precio
             Text(
                 text = PriceFormatter.format(
                     product.displayPrice,
@@ -601,8 +687,40 @@ fun CatalogCompactRow(
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
             )
-            AvailabilityBadge(status = product.availability, compact = true)
+            // 2. Título
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.optionalSharedTitleBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope)
+            )
+            // 3. Features y Características
+            val line = when {
+                highlights.isNotEmpty() -> highlights.take(2).joinToString(" · ")
+                product.description.isNotBlank() -> product.description
+                else -> product.groupName.orEmpty()
+            }
+            if (line.isNotBlank()) {
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            // 4. Proveedor chip con icono y precio
+            if (firstProvider != null) {
+                ProviderPriceChip(
+                    providerName = firstProvider.first,
+                    price = firstProvider.second,
+                    currency = product.currency
+                )
+            }
         }
+        AvailabilityBadge(status = product.availability, compact = true)
     }
 }
 

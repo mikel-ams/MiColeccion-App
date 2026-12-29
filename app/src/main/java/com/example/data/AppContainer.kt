@@ -6,6 +6,9 @@ import com.example.data.local.FolderWorkspaceService
 import com.example.data.local.MediaStorageManager
 import com.example.data.local.PreferencesRepository
 import com.example.data.remote.GeminiApiClient
+import com.example.data.remote.GestionSheetsClient
+import com.example.data.remote.GoogleSheetsAuthManager
+import com.example.data.remote.Http3RateClient
 import com.example.data.repository.CatalogRepository
 import com.example.data.security.GeminiVault
 import com.example.data.zip.MuseZipGenerator
@@ -31,4 +34,7 @@ class AppContainer(context: Context) {
     }
     val geminiVault: GeminiVault by lazy { GeminiVault(appContext) }
     val geminiApiClient: GeminiApiClient by lazy { GeminiApiClient() }
+    val googleSheetsAuthManager: GoogleSheetsAuthManager by lazy { GoogleSheetsAuthManager() }
+    val gestionSheetsClient: GestionSheetsClient by lazy { GestionSheetsClient() }
+    val http3RateClient: Http3RateClient by lazy { Http3RateClient(appContext) }
 }

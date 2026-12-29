@@ -11,6 +11,7 @@ import com.example.data.repository.CatalogRepository
 import com.example.data.security.BiometricStatus
 import com.example.data.security.GeminiVault
 import com.example.domain.model.CatalogDiagnostics
+import com.example.ui.theme.AccentColorVariant
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,10 +120,20 @@ class ExportAndSettingsViewModel(
     fun setPhoneNumber(text: String) = _exportState.update { it.copy(phoneNumber = text.take(24)) }
 
     suspend fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
+    suspend fun setAccentVariant(variant: AccentColorVariant) = preferences.setAccentVariant(variant)
     suspend fun setDynamicColor(enabled: Boolean) = preferences.setDynamicColor(enabled)
     suspend fun setReduceTransparency(enabled: Boolean) = preferences.setReduceTransparency(enabled)
     suspend fun setGeminiModel(model: String) = preferences.setGeminiModel(model)
     suspend fun setWorkspaceFolder(uri: String?, name: String?) = preferences.setWorkspaceFolder(uri, name)
+    suspend fun setGestionConfig(
+        rateUrl: String,
+        paymentCard: String,
+        paymentPhone: String,
+        clientSurchargeCup: Double = com.example.domain.model.SubscriptionPricing.DEFAULT_CLIENT_SURCHARGE_CUP
+    ) = preferences.setGestionConfig(rateUrl, paymentCard, paymentPhone, clientSurchargeCup)
+
+    suspend fun setClientsNotificationsEnabled(enabled: Boolean) =
+        preferences.setClientsNotificationsEnabled(enabled)
 
     fun refreshVaultStatus() {
         _vaultState.update {

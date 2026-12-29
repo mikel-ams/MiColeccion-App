@@ -14,6 +14,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +53,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.FolderZip
-import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CollectionsBookmark
@@ -58,8 +61,8 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
@@ -81,18 +84,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import com.example.domain.model.ZipImportMode
+import com.example.ui.components.AnimatedCatalogNavIcon
+import com.example.ui.components.AnimatedClientsNavIcon
+import com.example.ui.components.AnimatedSettingsNavIcon
+import com.example.ui.components.AnimatedZipsNavIcon
+import com.example.ui.components.BottomBlurRegistry
 import com.example.ui.components.FloatingBottomNavBar
 import com.example.ui.components.FloatingNavItem
+import com.example.ui.components.FrostedBlurTokens
 import com.example.ui.components.GelMotion
+import com.example.ui.components.LocalBottomBlurRegistry
+import com.example.ui.components.ProgressiveBottomBlurBand
 import com.example.ui.theme.glassTopHighlight
 import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +130,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppContainer
 import com.example.ui.screens.CatalogHomeScreen
+import com.example.ui.screens.ClientsScreen
 import com.example.ui.screens.ExportImageScreen
 import com.example.ui.screens.MuseScreen
 import com.example.ui.screens.ProductDetailScreen
@@ -128,6 +140,7 @@ import com.example.ui.screens.ZipImportSheet
 import com.example.ui.theme.AmbientAtmosphereBackdrop
 import com.example.ui.theme.MiColeccionTheme
 import com.example.ui.viewmodel.CatalogViewModel
+import com.example.ui.viewmodel.ClientsViewModel
 import com.example.ui.viewmodel.EditorViewModel
 import com.example.ui.viewmodel.ExportAndSettingsViewModel
 import com.example.ui.viewmodel.ShareUiEffect
@@ -145,8 +158,8 @@ private enum class MainTab(
     val testTag: String
 ) {
     CATALOG("Catálogo", Icons.Rounded.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_catalog"),
-    MUSE("Muse", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse"),
-    EXPORT("Fichas", Icons.Rounded.Image, Icons.Outlined.Image, "nav_export"),
+    MUSE("Zips", Icons.Rounded.FolderZip, Icons.Outlined.FolderZip, "nav_muse"),
+    CLIENTS("Servicios", Icons.Rounded.People, Icons.Outlined.People, "nav_clients"),
     SETTINGS("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
 }
 
@@ -154,25 +167,62 @@ private sealed interface SubRoute {
     data object None : SubRoute
     data class Detail(val productId: String) : SubRoute
     data object Editor : SubRoute
+    data class ExportImage(val returnProductId: String? = null) : SubRoute
 }
 
 class MainActivity : FragmentActivity() {
+    private val pendingClientKey = mutableStateOf<String?>(null)
+    private val pendingAlertStage = mutableStateOf<String?>(null)
+    private val openClientsTrigger = mutableStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeAlertIntent(intent)
         val container = (application as MiColeccionApp).container
         setContent {
-            MiColeccionRoot(container = container)
+            MiColeccionRoot(
+                container = container,
+                openClientsTrigger = openClientsTrigger.value,
+                pendingClientKey = pendingClientKey.value,
+                pendingAlertStage = pendingAlertStage.value,
+                onConsumePendingClient = {
+                    pendingClientKey.value = null
+                    pendingAlertStage.value = null
+                }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeAlertIntent(intent)
+    }
+
+    private fun consumeAlertIntent(intent: Intent?) {
+        val targetTab = intent?.getStringExtra(com.example.worker.SubscriptionAlertWorker.EXTRA_OPEN_TAB)
+        if (targetTab == com.example.worker.SubscriptionAlertWorker.TAB_CLIENTS) {
+            pendingClientKey.value = intent.getStringExtra(com.example.worker.SubscriptionAlertWorker.EXTRA_CLIENT_STABLE_KEY)
+            pendingAlertStage.value = intent.getStringExtra(com.example.worker.SubscriptionAlertWorker.EXTRA_ALERT_STAGE)
+            openClientsTrigger.value += 1
         }
     }
 }
 
 @Composable
-private fun MiColeccionRoot(container: AppContainer) {
+private fun MiColeccionRoot(
+    container: AppContainer,
+    openClientsTrigger: Int = 0,
+    pendingClientKey: String? = null,
+    pendingAlertStage: String? = null,
+    onConsumePendingClient: () -> Unit = {}
+) {
     val factory = remember(container) { SimpleViewModelFactory(container) }
     val catalogVm: CatalogViewModel = viewModel(factory = factory)
     val editorVm: EditorViewModel = viewModel(factory = factory)
     val zipMuseVm: ZipAndMuseViewModel = viewModel(factory = factory)
+    val clientsVm: ClientsViewModel = viewModel(factory = factory)
     val settingsVm: ExportAndSettingsViewModel = viewModel(factory = factory)
 
     val prefs by settingsVm.preferencesState.collectAsStateWithLifecycle()
@@ -189,10 +239,17 @@ private fun MiColeccionRoot(container: AppContainer) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     var activeTab by remember { mutableStateOf(MainTab.CATALOG) }
+    LaunchedEffect(openClientsTrigger) {
+        if (openClientsTrigger > 0) {
+            activeTab = MainTab.CLIENTS
+        }
+    }
     var subRoute by remember { mutableStateOf<SubRoute>(SubRoute.None) }
     var lastOpenedSourceKey by remember { mutableStateOf<String?>(null) }
     var openedEditorFromFab by remember { mutableStateOf(false) }
     var isCatalogSearchOpen by remember { mutableStateOf(false) }
+    var isClientsSearchOpen by remember { mutableStateOf(false) }
+    val isAnySearchOpen = isCatalogSearchOpen || isClientsSearchOpen
     var pendingFolderSyncUri by remember { mutableStateOf<Uri?>(null) }
     var groupsExpanded by remember { mutableStateOf(false) }
     var providersExpanded by remember { mutableStateOf(false) }
@@ -242,7 +299,7 @@ private fun MiColeccionRoot(container: AppContainer) {
                         putExtra(Intent.EXTRA_SUBJECT, effect.fileName)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    context.startActivity(Intent.createChooser(intent, "Compartir paquete Muse"))
+                    context.startActivity(Intent.createChooser(intent, "Compartir paquete Zips"))
                 }
                 is ShareUiEffect.ShowToast -> {
                     Toast.makeText(context, effect.message, Toast.LENGTH_LONG).show()
@@ -335,28 +392,29 @@ private fun MiColeccionRoot(container: AppContainer) {
 
     MiColeccionTheme(
         themeMode = prefs.themeMode,
+        accentVariant = prefs.accentVariant,
         dynamicColor = prefs.dynamicColor,
         reduceTransparency = prefs.reduceTransparency
     ) {
-        val drawerAmberTint = if (prefs.themeMode == com.example.ui.theme.ThemeMode.LIGHT ||
+        val isLightDrawer = prefs.themeMode == com.example.ui.theme.ThemeMode.LIGHT ||
             (prefs.themeMode == com.example.ui.theme.ThemeMode.SYSTEM && !androidx.compose.foundation.isSystemInDarkTheme())
-        ) {
-            Color(0xFFFFF4E3).copy(alpha = 0.85f)
-        } else {
-            Color(0xFF231A10).copy(alpha = 0.85f)
-        }
-        val drawerHazeStyle = remember(drawerAmberTint, prefs.reduceTransparency) {
+        val drawerBaseColor = MaterialTheme.colorScheme.surface
+        val drawerAmberTint = drawerBaseColor.copy(alpha = FrostedBlurTokens.drawerTintAlpha())
+        val bottomBlurRegistry = remember { BottomBlurRegistry() }
+        val drawerHazeStyle = remember(drawerBaseColor, drawerAmberTint, isLightDrawer, prefs.reduceTransparency) {
             HazeBlurStyle {
                 blurEnabled(!prefs.reduceTransparency)
-                blurRadius(34.dp)
-                backgroundColor(drawerAmberTint.copy(alpha = 1f))
+                blurRadius(FrostedBlurTokens.DrawerBlurRadius)
+                backgroundColor(drawerBaseColor)
                 colorEffects(listOf(HazeColorEffect.tint(drawerAmberTint)))
-                noiseFactor(0.045f)
+                fallbackColorEffect(HazeColorEffect.tint(drawerBaseColor.copy(alpha = 0.95f)))
+                noiseFactor(FrostedBlurTokens.noiseFactor(!isLightDrawer))
             }
         }
+        CompositionLocalProvider(LocalBottomBlurRegistry provides bottomBlurRegistry) {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            gesturesEnabled = subRoute is SubRoute.None && !isCatalogSearchOpen,
+            gesturesEnabled = subRoute is SubRoute.None && !isAnySearchOpen,
             drawerContent = {
                 ModalDrawerSheet(
                     drawerContainerColor = if (prefs.reduceTransparency) MaterialTheme.colorScheme.surfaceContainerLow else Color.Transparent,
@@ -396,7 +454,7 @@ private fun MiColeccionRoot(container: AppContainer) {
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                         )
                         Text(
-                            text = "Catálogo offline · v1.13.3 nativo",
+                            text = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) · formato datos/ v1.13.3",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp)
@@ -434,7 +492,7 @@ private fun MiColeccionRoot(container: AppContainer) {
                             }
                         )
                         CompactDrawerAction(
-                            label = "Historial de Muse",
+                            label = "Historial de Zips",
                             icon = Icons.Rounded.FolderZip,
                             selected = activeTab == MainTab.MUSE,
                             onClick = {
@@ -591,12 +649,23 @@ private fun MiColeccionRoot(container: AppContainer) {
                                 contentColor = MaterialTheme.colorScheme.onBackground,
                                 contentWindowInsets = WindowInsets(0, 0, 0, 0)
                             ) { _ ->
+                                val reduceMotion = com.example.ui.theme.LocalGlassSettings.current.reduceMotion
                                 @OptIn(ExperimentalSharedTransitionApi::class)
                                 SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
                                     AnimatedContent(
                                         targetState = Pair(subRoute, activeTab),
                                         transitionSpec = {
-                                            fadeIn(tween(240)) togetherWith fadeOut(tween(180))
+                                            val isNewProductShared = openedEditorFromFab && (
+                                                targetState.first == SubRoute.Editor ||
+                                                    initialState.first == SubRoute.Editor
+                                                )
+                                            if (isNewProductShared && !reduceMotion) {
+                                                // Smooth crossfade lets the FAB color dissolve cleanly into the neutral modal surface
+                                                fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
+                                                    fadeOut(tween(180, easing = FastOutSlowInEasing)) using SizeTransform(clip = false)
+                                            } else {
+                                                fadeIn(tween(240)) togetherWith fadeOut(tween(180))
+                                            }
                                         },
                                         label = "main_nav_transition",
                                         modifier = Modifier.fillMaxSize()
@@ -617,8 +686,7 @@ private fun MiColeccionRoot(container: AppContainer) {
                                                         },
                                                         onExportImage = {
                                                             settingsVm.selectExportProduct(product.id, product.options.firstOrNull()?.id)
-                                                            activeTab = MainTab.EXPORT
-                                                            subRoute = SubRoute.None
+                                                            subRoute = SubRoute.ExportImage(returnProductId = product.id)
                                                         },
                                                         onAddToMuse = {
                                                             zipMuseVm.toggleMuseProduct(product, catalogState.allProducts)
@@ -653,6 +721,19 @@ private fun MiColeccionRoot(container: AppContainer) {
                                                     sharedTransitionScope = this@SharedTransitionLayout,
                                                     animatedVisibilityScope = this@AnimatedContent,
                                                     allCatalogTags = allCatalogTags
+                                                )
+                                            }
+
+                                            is SubRoute.ExportImage -> {
+                                                ExportImageScreen(
+                                                    products = catalogState.allProducts,
+                                                    exportState = exportState,
+                                                    viewModel = settingsVm,
+                                                    mediaStorage = container.mediaStorageManager,
+                                                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                                                    onBack = {
+                                                        subRoute = currentSub.returnProductId?.let { SubRoute.Detail(it) } ?: SubRoute.None
+                                                    }
                                                 )
                                             }
 
@@ -710,7 +791,8 @@ private fun MiColeccionRoot(container: AppContainer) {
                                                                 Modifier.sharedBounds(
                                                                     sharedContentState = rememberSharedContentState(key = "fab_new_product"),
                                                                     animatedVisibilityScope = this@AnimatedContent,
-                                                                    resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                                                                    resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                                                                    clipInOverlayDuringTransition = OverlayClip(fabShape)
                                                                 )
                                                             }
                                                         } else {
@@ -752,12 +834,20 @@ private fun MiColeccionRoot(container: AppContainer) {
                                                     onOpenDrawer = { scope.launch { drawerState.open() } }
                                                 )
 
-                                                MainTab.EXPORT -> ExportImageScreen(
-                                                    products = catalogState.allProducts,
-                                                    exportState = exportState,
-                                                    viewModel = settingsVm,
-                                                    mediaStorage = container.mediaStorageManager,
-                                                    onOpenDrawer = { scope.launch { drawerState.open() } }
+                                                MainTab.CLIENTS -> ClientsScreen(
+                                                    viewModel = clientsVm,
+                                                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                                                    onOpenSettings = {
+                                                        activeTab = MainTab.SETTINGS
+                                                        subRoute = SubRoute.None
+                                                    },
+                                                    useRail = useRail,
+                                                    initialClientKey = pendingClientKey,
+                                                    initialAlertStage = pendingAlertStage,
+                                                    onConsumeInitialClient = onConsumePendingClient,
+                                                    onSearchOpenChange = { isClientsSearchOpen = it },
+                                                    catalogProducts = catalogState.allProducts,
+                                                    catalogGroups = catalogState.groups
                                                 )
 
                                                 MainTab.SETTINGS -> SettingsAndGeminiScreen(
@@ -766,6 +856,7 @@ private fun MiColeccionRoot(container: AppContainer) {
                                                     groups = catalogState.groups,
                                                     providers = catalogState.providers,
                                                     settingsViewModel = settingsVm,
+                                                    clientsViewModel = clientsVm,
                                                     geminiVault = container.geminiVault,
                                                     onOpenDrawer = { scope.launch { drawerState.open() } },
                                                     onImportZip = launchImportZip,
@@ -789,57 +880,71 @@ private fun MiColeccionRoot(container: AppContainer) {
                         }
                     }
 
-                    // Progressive alpha-faded blur band along bottom viewport edge (top edge is handled per-tab by FloatingTopBlurHeader)
-                    if (!prefs.reduceTransparency && subRoute is SubRoute.None && !isCatalogSearchOpen && !isImeVisible) {
-                        val edgeBg = MaterialTheme.colorScheme.background
-                        val bottomEdgeStyle = remember(edgeBg) {
-                            HazeBlurStyle {
-                                blurEnabled(true)
-                                blurRadius(20.dp)
-                                backgroundColor(edgeBg)
-                                colorEffects(listOf(HazeColorEffect.tint(edgeBg.copy(alpha = 0.30f))))
-                                progressive(
-                                    HazeProgressive.verticalGradient(
-                                        startIntensity = 0f,
-                                        endIntensity = 1f
-                                    )
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(androidx.compose.ui.Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(118.dp)
-                                .hazeBlur(
-                                    input = HazeInput.Sources(hazeState),
-                                    style = bottomEdgeStyle
-                                )
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to Color.Transparent,
-                                        0.45f to edgeBg.copy(alpha = 0.22f),
-                                        1f to edgeBg.copy(alpha = 0.72f)
-                                    )
-                                )
+                    // Scroll-aware frosted blur band along bottom viewport edge (hides completely at scroll end)
+                    if (!prefs.reduceTransparency && subRoute is SubRoute.None && !isAnySearchOpen && !isImeVisible) {
+                        val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        ProgressiveBottomBlurBand(
+                            hazeState = hazeState,
+                            targetVisibility = bottomBlurRegistry.visibilityFor(activeTab.name),
+                            height = if (useRail) navBottomPad + 42.dp else navBottomPad + 96.dp
                         )
                     }
 
                     // FloatingBottomNavBar rendered as a sibling ABOVE hazeSource so Haze blurs the FULL scene underneath
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = !useRail && subRoute is SubRoute.None && !isImeVisible && !isCatalogSearchOpen,
+                        visible = !useRail && subRoute is SubRoute.None && !isImeVisible && !isAnySearchOpen,
                         enter = slideInVertically { it } + fadeIn(tween(180)),
                         exit = slideOutVertically { it } + fadeOut(tween(140)),
                         modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
                     ) {
-                        val navItems = remember {
-                            MainTab.entries.map {
+                        val reduceMotion = com.example.ui.theme.LocalGlassSettings.current.reduceMotion
+                        val iconSecondarySelected = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.56f)
+                        val iconSecondaryUnselected = MaterialTheme.colorScheme.primary
+                        val navItems = remember(reduceMotion, iconSecondarySelected, iconSecondaryUnselected) {
+                            MainTab.entries.map { tab ->
                                 FloatingNavItem(
-                                    value = it,
-                                    label = it.label,
-                                    selectedIcon = it.selectedIcon,
-                                    unselectedIcon = it.unselectedIcon,
-                                    testTag = it.testTag
+                                    value = tab,
+                                    label = tab.label,
+                                    selectedIcon = tab.selectedIcon,
+                                    unselectedIcon = tab.unselectedIcon,
+                                    testTag = tab.testTag,
+                                    iconContent = { isSelected, tint ->
+                                        val secondaryTint = if (isSelected) {
+                                            iconSecondarySelected
+                                        } else {
+                                            iconSecondaryUnselected
+                                        }
+                                        when (tab) {
+                                            MainTab.CATALOG -> AnimatedCatalogNavIcon(
+                                                selected = isSelected,
+                                                tint = tint,
+                                                secondaryTint = secondaryTint,
+                                                reduceMotion = reduceMotion,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                            MainTab.MUSE -> AnimatedZipsNavIcon(
+                                                selected = isSelected,
+                                                tint = tint,
+                                                secondaryTint = secondaryTint,
+                                                reduceMotion = reduceMotion,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                            MainTab.CLIENTS -> AnimatedClientsNavIcon(
+                                                selected = isSelected,
+                                                tint = tint,
+                                                secondaryTint = secondaryTint,
+                                                reduceMotion = reduceMotion,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                            MainTab.SETTINGS -> AnimatedSettingsNavIcon(
+                                                selected = isSelected,
+                                                tint = tint,
+                                                secondaryTint = secondaryTint,
+                                                reduceMotion = reduceMotion,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -892,6 +997,7 @@ private fun MiColeccionRoot(container: AppContainer) {
                 )
             }
         }
+        }
     }
 }
 
@@ -915,6 +1021,13 @@ private class SimpleViewModelFactory(private val container: AppContainer) : View
                 container.folderWorkspaceService,
                 container.museZipGenerator,
                 container.mediaStorageManager
+            ) as T
+        modelClass.isAssignableFrom(ClientsViewModel::class.java) ->
+            ClientsViewModel(
+                container.gestionSheetsClient,
+                container.googleSheetsAuthManager,
+                container.preferencesRepository,
+                container.http3RateClient
             ) as T
         modelClass.isAssignableFrom(ExportAndSettingsViewModel::class.java) ->
             ExportAndSettingsViewModel(

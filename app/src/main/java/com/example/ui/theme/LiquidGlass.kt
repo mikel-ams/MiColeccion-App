@@ -27,54 +27,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Atmospheric ambient backdrop that uses hardware blur on Android 12+ (API 31+)
- * and automatically simplifies to subtle solid warmth when reduceTransparency is enabled.
+ * Clean solid backdrop preserving the exact cream (#FFF8F0) light and deep black (#121212) dark
+ * background tones so cards remain crisp and high-contrast.
  */
 @Composable
 fun AmbientAtmosphereBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val glass = LocalGlassSettings.current
     val colorScheme = MaterialTheme.colorScheme
-
     Box(modifier = modifier.background(colorScheme.background)) {
-        if (glass.useGlassEffect) {
-            val topGlow = colorScheme.primary.copy(alpha = if (glass.isDark) 0.17f else 0.12f)
-            val accentGlow = colorScheme.secondary.copy(alpha = if (glass.isDark) 0.12f else 0.08f)
-            val lowerGlow = colorScheme.primary.copy(alpha = if (glass.isDark) 0.09f else 0.06f)
-            val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier.blur(radius = 84.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-            } else {
-                Modifier
-            }
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .then(blurModifier)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(topGlow, Color.Transparent),
-                            center = Offset(180f, 120f),
-                            radius = 900f
-                        )
-                    )
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(accentGlow, Color.Transparent),
-                            center = Offset(920f, 680f),
-                            radius = 820f
-                        )
-                    )
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(lowerGlow, Color.Transparent),
-                            center = Offset(520f, 1850f),
-                            radius = 900f
-                        )
-                    )
-            )
-        }
         content()
     }
 }
@@ -152,8 +114,8 @@ fun Modifier.glassTopHighlight(
 }
 
 /**
- * Translucent LiquidGlass surface with exact-shape 2.5D specular top-edge highlight.
- * Automatically falls back to a solid high-contrast surface when the user enables "Reducir transparencia".
+ * Clean solid card surface matching the exact palette (#FFFFFF in light mode, #2B2B2B in dark mode)
+ * with crisp rounded corners and a subtle border. Frosted blur is reserved strictly for floating edges.
  */
 @Composable
 fun Modifier.liquidGlass(
@@ -163,66 +125,14 @@ fun Modifier.liquidGlass(
 ): Modifier {
     val glass = LocalGlassSettings.current
     val colorScheme = MaterialTheme.colorScheme
-
-    if (!glass.useGlassEffect) {
-        return this
-            .clip(shape)
-            .background(
-                color = if (strong) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainer,
-                shape = shape
-            )
-            .border(
-                border = BorderStroke(borderWidth, colorScheme.outlineVariant),
-                shape = shape
-            )
+    val cardColor = when {
+        strong && glass.isDark -> colorScheme.surfaceContainerHighest
+        else -> colorScheme.surface
     }
-
-    val fillBrush = if (glass.isDark) {
-        val alphaTop = if (strong) 0.88f else 0.78f
-        val alphaBottom = if (strong) 0.76f else 0.66f
-        Brush.verticalGradient(
-            listOf(
-                colorScheme.surfaceContainerHigh.copy(alpha = alphaTop),
-                colorScheme.surfaceContainer.copy(alpha = alphaBottom)
-            )
-        )
-    } else {
-        val alphaTop = if (strong) 0.96f else 0.90f
-        val alphaBottom = if (strong) 0.88f else 0.80f
-        Brush.verticalGradient(
-            listOf(
-                colorScheme.surfaceContainerLowest.copy(alpha = alphaTop),
-                colorScheme.surfaceContainerLow.copy(alpha = alphaBottom)
-            )
-        )
-    }
-
-    val strokeBrush = if (glass.isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (strong) 0.22f else 0.16f),
-                colorScheme.primary.copy(alpha = 0.16f),
-                Color.White.copy(alpha = 0.04f)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.78f),
-                colorScheme.outlineVariant.copy(alpha = 0.48f),
-                colorScheme.primary.copy(alpha = 0.16f)
-            )
-        )
-    }
+    val strokeColor = if (strong) colorScheme.outline.copy(alpha = 0.45f) else colorScheme.outlineVariant
 
     return this
         .clip(shape)
-        .background(brush = fillBrush, shape = shape)
-        .border(width = borderWidth, brush = strokeBrush, shape = shape)
-        .glassTopHighlight(
-            shape = shape,
-            strokeWidth = if (strong) 1.25.dp else 1.dp,
-            intensity = if (strong) 1.0f else 0.85f,
-            drawInnerSheen = true
-        )
+        .background(color = cardColor, shape = shape)
+        .border(border = BorderStroke(borderWidth, strokeColor), shape = shape)
 }

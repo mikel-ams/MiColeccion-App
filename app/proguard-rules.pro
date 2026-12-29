@@ -19,6 +19,9 @@
 -keep class * extends androidx.room.RoomDatabase { public <init>(); }
 -keep class com.example.data.local.**_Impl { public <init>(); }
 
+# Google Play Services Identity AuthorizationClient (SafeParcelable / reflection)
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+
 # Suprimir advertencias benignas de dependencias opcionales no empaquetadas
 -dontwarn okhttp3.**
 -dontwarn okio.**

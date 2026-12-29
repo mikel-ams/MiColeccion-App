@@ -4,16 +4,22 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AvailabilityStatus
 import com.example.domain.model.CatalogViewMode
+import com.example.domain.model.ClientsViewMode
 import com.example.domain.model.CommercialModality
+import com.example.domain.model.DEFAULT_TASAS_API_URL
 import com.example.domain.model.EditorDraft
 import com.example.domain.model.ProductCondition
 import com.example.domain.model.ProductOption
+import com.example.data.remote.Http3RateClient
 import com.example.domain.model.SortOption
+import com.example.domain.model.SubscriptionPricing
+import com.example.ui.theme.AccentColorVariant
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -23,7 +29,8 @@ import org.json.JSONObject
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "mi_coleccion_prefs")
 
 data class AppPreferences(
-    val themeMode: ThemeMode = ThemeMode.DARK,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentVariant: AccentColorVariant = AccentColorVariant.OBSIDIANA_AMBAR,
     val dynamicColor: Boolean = false,
     val reduceTransparency: Boolean = false,
     val geminiModel: String = "gemini-2.5-flash",
@@ -31,13 +38,28 @@ data class AppPreferences(
     val defaultSortOption: SortOption = SortOption.UPDATED_DESC,
     val viewMode: CatalogViewMode = CatalogViewMode.GRID,
     val workspaceFolderUri: String? = null,
-    val workspaceFolderName: String? = null
+    val workspaceFolderName: String? = null,
+    val gestionGoogleEmail: String = "",
+    val gestionCachedEntriesJson: String = "",
+    val gestionLastSyncedAtMillis: Long? = null,
+    val gestionRateUrl: String = DEFAULT_TASAS_API_URL,
+    val gestionBaseRateCup: Double? = null,
+    val clientTransferSurchargeCup: Double = SubscriptionPricing.DEFAULT_CLIENT_SURCHARGE_CUP,
+    val gestionRateLastProtocol: String = "",
+    val gestionRateLastUpdatedMillis: Long? = null,
+    val paymentCardNumber: String = "",
+    val paymentPhoneNumber: String = "",
+    val clientsViewMode: ClientsViewMode = ClientsViewMode.CARDS,
+    val clientsNotificationsEnabled: Boolean = true,
+    val clientsSentAlerts: Set<String> = emptySet(),
+    val serviceCostsJson: String = ""
 )
 
 class PreferencesRepository(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ACCENT_VARIANT = stringPreferencesKey("accent_variant")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
@@ -47,12 +69,26 @@ class PreferencesRepository(private val context: Context) {
         val EDITOR_DRAFT = stringPreferencesKey("active_editor_draft_json")
         val WORKSPACE_FOLDER_URI = stringPreferencesKey("workspace_folder_uri")
         val WORKSPACE_FOLDER_NAME = stringPreferencesKey("workspace_folder_name")
+        val GESTION_GOOGLE_EMAIL = stringPreferencesKey("gestion_google_email")
+        val GESTION_CACHE_JSON = stringPreferencesKey("gestion_cache_json")
+        val GESTION_LAST_SYNC_MILLIS = androidx.datastore.preferences.core.longPreferencesKey("gestion_last_sync_millis")
+        val GESTION_RATE_URL = stringPreferencesKey("gestion_rate_url")
+        val GESTION_BASE_RATE_CUP = doublePreferencesKey("gestion_base_rate_cup")
+        val CLIENT_TRANSFER_SURCHARGE_CUP = doublePreferencesKey("client_transfer_surcharge_cup")
+        val GESTION_RATE_LAST_PROTOCOL = stringPreferencesKey("gestion_rate_last_protocol")
+        val GESTION_RATE_LAST_UPDATED_MILLIS = androidx.datastore.preferences.core.longPreferencesKey("gestion_rate_last_updated_millis")
+        val PAYMENT_CARD_NUMBER = stringPreferencesKey("payment_card_number")
+        val PAYMENT_PHONE_NUMBER = stringPreferencesKey("payment_phone_number")
+        val CLIENTS_VIEW_MODE = stringPreferencesKey("clients_view_mode")
+        val CLIENTS_NOTIFICATIONS_ENABLED = booleanPreferencesKey("clients_notifications_enabled")
+        val CLIENTS_SENT_ALERTS_JSON = stringPreferencesKey("clients_sent_alerts_json")
+        val SERVICE_COSTS_JSON = stringPreferencesKey("service_costs_json")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
         val mode = runCatching {
-            ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name)
-        }.getOrDefault(ThemeMode.DARK)
+            ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
+        }.getOrDefault(ThemeMode.SYSTEM)
 
         val sort = runCatching {
             SortOption.valueOf(prefs[Keys.DEFAULT_SORT] ?: SortOption.UPDATED_DESC.name)
@@ -62,10 +98,17 @@ class PreferencesRepository(private val context: Context) {
             CatalogViewMode.valueOf(prefs[Keys.VIEW_MODE] ?: CatalogViewMode.GRID.name)
         }.getOrDefault(CatalogViewMode.GRID)
 
+        val clientsViewMode = runCatching {
+            ClientsViewMode.valueOf(prefs[Keys.CLIENTS_VIEW_MODE] ?: ClientsViewMode.CARDS.name)
+        }.getOrDefault(ClientsViewMode.CARDS)
+
+        val accentVariant = AccentColorVariant.fromStoredName(prefs[Keys.ACCENT_VARIANT])
+
         val history = parseStringList(prefs[Keys.SEARCH_HISTORY])
 
         AppPreferences(
             themeMode = mode,
+            accentVariant = accentVariant,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             reduceTransparency = prefs[Keys.REDUCE_TRANSPARENCY] ?: false,
             geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-2.5-flash",
@@ -73,7 +116,23 @@ class PreferencesRepository(private val context: Context) {
             defaultSortOption = sort,
             viewMode = viewMode,
             workspaceFolderUri = prefs[Keys.WORKSPACE_FOLDER_URI],
-            workspaceFolderName = prefs[Keys.WORKSPACE_FOLDER_NAME]
+            workspaceFolderName = prefs[Keys.WORKSPACE_FOLDER_NAME],
+            gestionGoogleEmail = prefs[Keys.GESTION_GOOGLE_EMAIL].orEmpty(),
+            gestionCachedEntriesJson = prefs[Keys.GESTION_CACHE_JSON].orEmpty(),
+            gestionLastSyncedAtMillis = prefs[Keys.GESTION_LAST_SYNC_MILLIS]?.takeIf { it > 0L },
+            gestionRateUrl = Http3RateClient.normalizeTasasApiUrl(prefs[Keys.GESTION_RATE_URL]),
+            gestionBaseRateCup = prefs[Keys.GESTION_BASE_RATE_CUP]?.takeIf { it.isFinite() && it > 0.0 },
+            clientTransferSurchargeCup = prefs[Keys.CLIENT_TRANSFER_SURCHARGE_CUP]
+                ?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: SubscriptionPricing.DEFAULT_CLIENT_SURCHARGE_CUP,
+            gestionRateLastProtocol = prefs[Keys.GESTION_RATE_LAST_PROTOCOL].orEmpty(),
+            gestionRateLastUpdatedMillis = prefs[Keys.GESTION_RATE_LAST_UPDATED_MILLIS]?.takeIf { it > 0L },
+            paymentCardNumber = prefs[Keys.PAYMENT_CARD_NUMBER].orEmpty(),
+            paymentPhoneNumber = prefs[Keys.PAYMENT_PHONE_NUMBER].orEmpty(),
+            clientsViewMode = clientsViewMode,
+            clientsNotificationsEnabled = prefs[Keys.CLIENTS_NOTIFICATIONS_ENABLED] ?: true,
+            clientsSentAlerts = parseStringList(prefs[Keys.CLIENTS_SENT_ALERTS_JSON]).toSet(),
+            serviceCostsJson = prefs[Keys.SERVICE_COSTS_JSON].orEmpty()
         )
     }
 
@@ -83,6 +142,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAccentVariant(variant: AccentColorVariant) {
+        context.dataStore.edit { it[Keys.ACCENT_VARIANT] = variant.name }
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
@@ -103,6 +166,101 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setViewMode(mode: CatalogViewMode) {
         context.dataStore.edit { it[Keys.VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setClientsViewMode(mode: ClientsViewMode) {
+        context.dataStore.edit { it[Keys.CLIENTS_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setGestionConfig(
+        rateUrl: String,
+        paymentCard: String,
+        paymentPhone: String,
+        clientSurchargeCup: Double = SubscriptionPricing.DEFAULT_CLIENT_SURCHARGE_CUP
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GESTION_RATE_URL] = Http3RateClient.normalizeTasasApiUrl(rateUrl)
+            prefs[Keys.PAYMENT_CARD_NUMBER] = paymentCard.trim()
+            prefs[Keys.PAYMENT_PHONE_NUMBER] = paymentPhone.trim()
+            if (clientSurchargeCup.isFinite() && clientSurchargeCup >= 0.0) {
+                prefs[Keys.CLIENT_TRANSFER_SURCHARGE_CUP] = clientSurchargeCup
+            }
+        }
+    }
+
+    suspend fun saveServiceCostsJson(json: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SERVICE_COSTS_JSON] = json
+        }
+    }
+
+    suspend fun setClientTransferSurchargeCup(extraCup: Double) {
+        if (!extraCup.isFinite() || extraCup < 0.0) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CLIENT_TRANSFER_SURCHARGE_CUP] = extraCup
+        }
+    }
+
+    suspend fun setGestionRateMeta(
+        rateCup: Double,
+        protocol: String,
+        updatedAtMillis: Long
+    ) {
+        if (!rateCup.isFinite() || rateCup <= 0.0) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GESTION_BASE_RATE_CUP] = rateCup
+            prefs[Keys.GESTION_RATE_LAST_PROTOCOL] = protocol.trim()
+            prefs[Keys.GESTION_RATE_LAST_UPDATED_MILLIS] = updatedAtMillis
+        }
+    }
+
+    suspend fun setClientsNotificationsEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CLIENTS_NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun recordSentClientAlerts(newKeys: Set<String>) {
+        if (newKeys.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val existing = parseStringList(prefs[Keys.CLIENTS_SENT_ALERTS_JSON])
+            val merged = (existing + newKeys).distinct().takeLast(200)
+            val arr = JSONArray()
+            merged.forEach { arr.put(it) }
+            prefs[Keys.CLIENTS_SENT_ALERTS_JSON] = arr.toString()
+        }
+    }
+
+    suspend fun setGestionGoogleEmail(email: String) {
+        context.dataStore.edit { prefs ->
+            val clean = email.trim()
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.GESTION_GOOGLE_EMAIL)
+            } else {
+                prefs[Keys.GESTION_GOOGLE_EMAIL] = clean
+            }
+        }
+    }
+
+    suspend fun saveGestionCache(entriesJson: String, syncedAtMillis: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GESTION_CACHE_JSON] = entriesJson
+            prefs[Keys.GESTION_LAST_SYNC_MILLIS] = syncedAtMillis
+        }
+    }
+
+    suspend fun clearGestionCache() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.GESTION_CACHE_JSON)
+            prefs.remove(Keys.GESTION_LAST_SYNC_MILLIS)
+        }
+    }
+
+    suspend fun setGestionBaseRateCup(rate: Double) {
+        if (!rate.isFinite() || rate <= 0.0 || rate > 100_000.0) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GESTION_BASE_RATE_CUP] = rate
+        }
     }
 
     suspend fun setWorkspaceFolder(uri: String?, name: String?) {

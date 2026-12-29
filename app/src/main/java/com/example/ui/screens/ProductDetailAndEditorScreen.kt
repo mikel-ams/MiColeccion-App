@@ -12,7 +12,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -36,6 +38,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +83,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.carousel.HorizontalCenteredHeroCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -115,10 +120,13 @@ import com.example.ui.components.CustomSelectDropdown
 import com.example.ui.components.FloatingTopBlurHeader
 import com.example.ui.components.ImageEditorSheet
 import com.example.ui.components.ProductCoverImage
+import com.example.ui.components.ProgressiveBottomBlurBand
+import com.example.ui.components.ProviderPriceChip
 import com.example.ui.components.SegmentedSlider
 import com.example.ui.components.optionalSharedCardBounds
 import com.example.ui.components.optionalSharedImageElement
 import com.example.ui.components.optionalSharedTitleBounds
+import com.example.ui.components.rememberBottomScrollBlurFactor
 import com.example.ui.theme.LocalGlassSettings
 import com.example.ui.theme.PriceMonoLarge
 import com.example.ui.theme.PriceMonoMedium
@@ -127,10 +135,6 @@ import com.example.ui.theme.glassTopHighlight
 import com.example.ui.theme.liquidGlass
 import com.example.ui.viewmodel.EditorUiState
 import com.example.ui.viewmodel.EditorViewModel
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeProgressive
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -255,6 +259,16 @@ fun ProductDetailScreen(
             }
 
             Text(
+                text = PriceFormatter.format(
+                    product.displayPrice,
+                    product.currency,
+                    prefixFrom = product.hasMultiplePrices
+                ),
+                style = PriceMonoLarge.copy(fontSize = PriceMonoLarge.fontSize * 1.15f),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Text(
                 text = product.name,
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -263,16 +277,6 @@ fun ProductDetailScreen(
                 } else {
                     Modifier
                 }
-            )
-
-            Text(
-                text = PriceFormatter.format(
-                    product.displayPrice,
-                    product.currency,
-                    prefixFrom = product.hasMultiplePrices
-                ),
-                style = PriceMonoLarge.copy(fontSize = PriceMonoLarge.fontSize * 1.15f),
-                color = MaterialTheme.colorScheme.primary
             )
 
             if (product.description.isNotBlank()) {
@@ -307,7 +311,7 @@ fun ProductDetailScreen(
                 ) {
                     Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Lista Muse")
+                    Text("Lista Zips")
                 }
             }
 
@@ -375,30 +379,33 @@ fun ProductDetailScreen(
                 }
             }
 
-            // Show provider names (and prices only for SINGLE_PRICE modality)
+            // Show provider chips with icon and provider price
             val assignedProviders = providers.filter { it.id in product.providerIds }
-            if (assignedProviders.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (assignedProviders.isNotEmpty() || product.providerPrices.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Proveedores", style = MaterialTheme.typography.titleMedium)
-                    assignedProviders.forEach { prov ->
-                        val pPrice = if (product.modality == CommercialModality.SINGLE_PRICE) {
-                            product.providerPrices.firstOrNull { it.providerId == prov.id }?.price
-                        } else null
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlass(shape = RoundedCornerShape(16.dp))
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(prov.name, style = MaterialTheme.typography.bodyMedium)
-                            if (pPrice != null) {
-                                Text(
-                                    PriceFormatter.format(pPrice, product.currency),
-                                    style = PriceMonoMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val renderedIds = mutableSetOf<String>()
+                        product.providerPrices.forEach { pp ->
+                            val resolvedName = pp.providerName.ifBlank {
+                                providers.firstOrNull { it.id == pp.providerId }?.name.orEmpty()
+                            }.ifBlank { "Proveedor" }
+                            renderedIds.add(pp.providerId)
+                            ProviderPriceChip(
+                                providerName = resolvedName,
+                                price = pp.price.takeIf { it > 0.0 },
+                                currency = product.currency
+                            )
+                        }
+                        assignedProviders.filter { it.id !in renderedIds }.forEach { prov ->
+                            ProviderPriceChip(
+                                providerName = prov.name,
+                                price = null,
+                                currency = product.currency
+                            )
                         }
                     }
                 }
@@ -430,7 +437,6 @@ fun ProductDetailScreen(
 
         FloatingTopBlurHeader(
             hazeState = detailHazeState,
-            blurRadius = 20.dp,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onSizeChanged { headerHeightPx = it.height }
@@ -469,10 +475,10 @@ fun ProductDetailScreen(
             )
         }
 
-        CompactProgressiveBottomBlur(
+        ProgressiveBottomBlurBand(
             hazeState = detailHazeState,
-            scrollState = scrollState,
-            navBottomPad = navBottomPad,
+            targetVisibility = rememberBottomScrollBlurFactor(scrollState),
+            height = navBottomPad + 42.dp,
             edgeBg = edgeBg
         )
     }
@@ -547,33 +553,92 @@ fun ProductEditorScreen(
     var editorHeaderHeightPx by remember { mutableIntStateOf(0) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val measuredHeaderPad = if (editorHeaderHeightPx > 0) with(density) { editorHeaderHeightPx.toDp() } else statusTop + 68.dp
+    val isModalNewProduct = useFabSharedBounds && !uiState.isEditingExisting
+    var scrimVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { scrimVisible = true }
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (scrimVisible) 0.56f else 0f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 220),
+        label = "new_product_modal_scrim"
+    )
+
+    val modalShape = RoundedCornerShape(28.dp)
+    val measuredHeaderPad = when {
+        isModalNewProduct -> 68.dp
+        editorHeaderHeightPx > 0 -> with(density) { editorHeaderHeightPx.toDp() }
+        else -> statusTop + 68.dp
+    }
     val edgeBg = MaterialTheme.colorScheme.background
 
-    val editorRootMod = if (useFabSharedBounds && !reduceMotion && sharedTransitionScope != null && animatedVisibilityScope != null) {
+    val editorCardSharedMod = if (useFabSharedBounds && !reduceMotion && sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
-            Modifier
-                .fillMaxSize()
-                .sharedBounds(
-                    sharedContentState = rememberSharedContentState(key = "fab_new_product"),
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
-                )
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "fab_new_product"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                clipInOverlayDuringTransition = OverlayClip(modalShape)
+            )
         }
     } else {
-        Modifier.fillMaxSize()
+        Modifier
     }
 
-    Box(modifier = editorRootMod.imePadding()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(editorHazeState)
-                .verticalScroll(editorScrollState)
-                .padding(horizontal = 16.dp)
-                .padding(top = measuredHeaderPad + 4.dp, bottom = navBottomPad + 48.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+    val modalOuterMod = if (isModalNewProduct) {
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = handleBack
+            )
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 14.dp)
+    } else {
+        Modifier
+            .fillMaxSize()
+            .imePadding()
+    }
+
+    val modalSurfaceColor = MaterialTheme.colorScheme.surface
+    val modalCardMod = if (isModalNewProduct) {
+        Modifier
+            .fillMaxWidth()
+            .widthIn(max = 580.dp)
+            .then(editorCardSharedMod)
+            .clip(modalShape)
+            .background(modalSurfaceColor, modalShape)
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modalShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    } else {
+        Modifier
+            .fillMaxSize()
+            .then(editorCardSharedMod)
+    }
+
+    Box(
+        modifier = modalOuterMod,
+        contentAlignment = if (isModalNewProduct) Alignment.Center else Alignment.TopStart
+    ) {
+        Box(modifier = modalCardMod) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(editorHazeState)
+                    .verticalScroll(editorScrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(
+                        top = measuredHeaderPad + 4.dp,
+                        bottom = if (isModalNewProduct) 28.dp else navBottomPad + 48.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             // Auto draft recovery banner
             AnimatedVisibility(visible = uiState.recoveredDraftAvailable) {
                 Surface(
@@ -1225,61 +1290,112 @@ fun ProductEditorScreen(
             }
         }
 
-        FloatingTopBlurHeader(
-            hazeState = editorHazeState,
-            blurRadius = 20.dp,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { editorHeaderHeightPx = it.height }
-        ) {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (uiState.isEditingExisting) "Editar producto" else "Nuevo producto",
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = handleBack, modifier = Modifier.testTag("editor_back_button")) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Volver",
-                            tint = MaterialTheme.colorScheme.onSurface
+        if (isModalNewProduct) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+            ) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "Nuevo producto",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                    }
-                },
-                actions = {
-                    Button(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.saveProduct(providers)
-                        },
-                        enabled = !uiState.isSaving,
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .height(48.dp)
-                            .testTag("editor_save_button")
-                    ) {
-                        if (uiState.isSaving) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Guardar")
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = handleBack, modifier = Modifier.testTag("editor_back_button")) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                windowInsets = WindowInsets(0, 0, 0, 0)
+                    },
+                    actions = {
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.saveProduct(providers)
+                            },
+                            enabled = !uiState.isSaving,
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .height(48.dp)
+                                .testTag("editor_save_button")
+                        ) {
+                            if (uiState.isSaving) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Guardar")
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    windowInsets = WindowInsets(0, 0, 0, 0)
+                )
+            }
+        } else {
+            FloatingTopBlurHeader(
+                hazeState = editorHazeState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .onSizeChanged { editorHeaderHeightPx = it.height }
+            ) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            if (uiState.isEditingExisting) "Editar producto" else "Nuevo producto",
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = handleBack, modifier = Modifier.testTag("editor_back_button")) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Volver",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    },
+                    actions = {
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.saveProduct(providers)
+                            },
+                            enabled = !uiState.isSaving,
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .height(48.dp)
+                                .testTag("editor_save_button")
+                        ) {
+                            if (uiState.isSaving) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Guardar")
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    windowInsets = WindowInsets(0, 0, 0, 0)
+                )
+            }
+
+            ProgressiveBottomBlurBand(
+                hazeState = editorHazeState,
+                targetVisibility = rememberBottomScrollBlurFactor(editorScrollState),
+                height = navBottomPad + 42.dp,
+                edgeBg = edgeBg
             )
         }
-
-        CompactProgressiveBottomBlur(
-            hazeState = editorHazeState,
-            scrollState = editorScrollState,
-            navBottomPad = navBottomPad,
-            edgeBg = edgeBg
-        )
+        }
     }
 
     editingImagePath?.let { path ->
@@ -1291,64 +1407,6 @@ fun ProductEditorScreen(
                 viewModel.applyEditedImage(path, tempFile)
                 editingImagePath = null
             }
-        )
-    }
-}
-
-@Composable
-private fun BoxScope.CompactProgressiveBottomBlur(
-    hazeState: dev.chrisbanes.haze.HazeState,
-    scrollState: androidx.compose.foundation.ScrollState,
-    navBottomPad: androidx.compose.ui.unit.Dp,
-    edgeBg: Color
-) {
-    val glass = LocalGlassSettings.current
-    val density = LocalDensity.current
-    val fadeThresholdPx = with(density) { 120.dp.toPx() }
-    val bottomBlurFactor by remember {
-        derivedStateOf {
-            if (scrollState.maxValue <= 0) 0f
-            else ((scrollState.maxValue - scrollState.value) / fadeThresholdPx).coerceIn(0f, 1f)
-        }
-    }
-    val animatedBottomBlur by animateFloatAsState(
-        targetValue = bottomBlurFactor,
-        animationSpec = tween(if (glass.reduceMotion) 0 else 180),
-        label = "compact_bottom_blur"
-    )
-    if (glass.useGlassEffect && animatedBottomBlur > 0.01f) {
-        val bottomEdgeStyle = remember(edgeBg) {
-            HazeBlurStyle {
-                blurEnabled(true)
-                blurRadius(20.dp)
-                backgroundColor(edgeBg)
-                progressive(
-                    HazeProgressive.verticalGradient(
-                        startY = 0f,
-                        startIntensity = 0f,
-                        endY = Float.POSITIVE_INFINITY,
-                        endIntensity = 1f
-                    )
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(navBottomPad + 42.dp)
-                .graphicsLayer { alpha = animatedBottomBlur }
-                .hazeBlur(
-                    input = HazeInput.Sources(hazeState),
-                    style = bottomEdgeStyle
-                )
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.45f to edgeBg.copy(alpha = 0.22f),
-                        1f to edgeBg.copy(alpha = 0.62f)
-                    )
-                )
         )
     }
 }

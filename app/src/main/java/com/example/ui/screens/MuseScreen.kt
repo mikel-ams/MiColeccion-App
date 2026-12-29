@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -72,7 +75,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.toShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,6 +107,8 @@ import com.example.domain.model.Product
 import com.example.ui.components.FloatingTopBlurHeader
 import com.example.ui.components.GelMotion
 import com.example.ui.components.ProductCoverImage
+import com.example.ui.components.ReportBottomBlurVisibility
+import com.example.ui.components.rememberBottomScrollBlurFactor
 import com.example.ui.theme.LocalGlassSettings
 import com.example.ui.theme.PriceMonoMedium
 import com.example.ui.theme.TechMonoStyle
@@ -114,7 +124,7 @@ import java.util.Date
 import java.util.Locale
 
 private enum class MuseTab(val label: String) {
-    BUILDER("Armar"),
+    BUILDER("Zip"),
     HISTORY("Historial")
 }
 
@@ -135,10 +145,17 @@ fun MuseScreen(
     var activeTab by remember { mutableStateOf(MuseTab.BUILDER) }
     val glass = LocalGlassSettings.current
     val headerHazeState = rememberHazeState()
+    val builderListState = rememberLazyListState()
+    val historyListState = rememberLazyListState()
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 62.dp
+
+    val builderBlurFactor = rememberBottomScrollBlurFactor(builderListState)
+    val historyBlurFactor = rememberBottomScrollBlurFactor(historyListState)
+    val bottomBlurVisibility = if (activeTab == MuseTab.BUILDER) builderBlurFactor else historyBlurFactor
+    ReportBottomBlurVisibility(screenKey = "MUSE", visibility = bottomBlurVisibility)
 
     val organicShape = MaterialShapes.Cookie9Sided.toShape()
 
@@ -161,6 +178,7 @@ fun MuseScreen(
                     filtered.sortedByDescending { it.id in uiState.selectedProductIds }
                 }
                 LazyColumn(
+                    state = builderListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
@@ -201,7 +219,7 @@ fun MuseScreen(
                         OutlinedTextField(
                             value = uiState.searchQuery,
                             onValueChange = viewModel::updateMuseSearchQuery,
-                            placeholder = { Text("Buscar en la lista Muse…") },
+                            placeholder = { Text("Buscar en Zips…") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             trailingIcon = if (uiState.searchQuery.isNotEmpty()) {
                                 {
@@ -243,7 +261,7 @@ fun MuseScreen(
                                 }
                                 Text("Aún no hay productos", style = MaterialTheme.typography.titleLarge)
                                 Text(
-                                    "Importa un ZIP o crea productos para empaquetar tu lista Muse.",
+                                    "Importa un ZIP o crea productos para empaquetar tu lista de Zips.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -286,6 +304,7 @@ fun MuseScreen(
                     }
                 }
                 LazyColumn(
+                    state = historyListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
@@ -362,7 +381,7 @@ fun MuseScreen(
                                 }
                                 Text("Sin registros en esta vista", style = MaterialTheme.typography.titleLarge)
                                 Text(
-                                    "Genera un ZIP Muse y confirma su entrega manualmente cuando lo envíes.",
+                                    "Genera un paquete en Zips y confirma su entrega manualmente cuando lo envíes.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -413,7 +432,7 @@ fun MuseScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Muse",
+                        text = "Zips",
                         style = MaterialTheme.typography.headlineSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -452,7 +471,7 @@ fun MuseScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Vista previa unificada Muse", style = MaterialTheme.typography.headlineSmall)
+                Text("Vista previa unificada de Zips", style = MaterialTheme.typography.headlineSmall)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(18.dp),
@@ -483,59 +502,57 @@ fun MuseScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CompactMuseTabSwitcher(
     activeTab: MuseTab,
     onSelect: (MuseTab) -> Unit,
     reduceMotion: Boolean
 ) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-        modifier = Modifier.glassTopHighlight(shape = CircleShape, strokeWidth = 0.9.dp, intensity = 0.72f)
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MuseTab.entries.forEach { tab ->
-                val selected = activeTab == tab
-                val bg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    animationSpec = if (reduceMotion) tween(0) else GelMotion.snappy(),
-                    label = "muse_tab_bg"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = if (reduceMotion) tween(0) else GelMotion.snappy(),
-                    label = "muse_tab_fg"
-                )
-                Box(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(CircleShape)
-                        .clickable { onSelect(tab) }
-                        .padding(horizontal = 2.dp)
-                        .testTag("muse_tab_${tab.name}"),
-                    contentAlignment = Alignment.Center
+        MuseTab.entries.forEachIndexed { index, tab ->
+            val selected = activeTab == tab
+            val shapes = if (index == 0) {
+                ButtonGroupDefaults.connectedLeadingButtonShapes()
+            } else {
+                ButtonGroupDefaults.connectedTrailingButtonShapes()
+            }
+            ToggleButton(
+                checked = selected,
+                onCheckedChange = { onSelect(tab) },
+                shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                    contentColor = colorScheme.onSurfaceVariant,
+                    checkedContainerColor = colorScheme.primary,
+                    checkedContentColor = colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .semantics { role = Role.RadioButton }
+                    .testTag("muse_tab_${tab.name}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(CircleShape)
-                            .background(bg)
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = fg,
-                            maxLines = 1
-                        )
-                    }
+                    Icon(
+                        imageVector = if (tab == MuseTab.BUILDER) Icons.Rounded.Inventory2 else Icons.Rounded.History,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -703,7 +720,7 @@ private fun MuseSummaryCard(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "Empaquetando archivo Muse…",
+                    text = "Empaquetando archivo ZIP…",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

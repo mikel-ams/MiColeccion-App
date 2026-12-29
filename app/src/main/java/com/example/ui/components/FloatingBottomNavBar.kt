@@ -36,8 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -58,7 +56,8 @@ data class FloatingNavItem<T>(
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
-    val testTag: String
+    val testTag: String,
+    val iconContent: (@Composable (selected: Boolean, tint: Color) -> Unit)? = null
 )
 
 /**
@@ -78,28 +77,31 @@ fun <T> FloatingBottomNavBar(
     val colorScheme = MaterialTheme.colorScheme
     val selectedIndex = items.indexOfFirst { it.value == selected }.coerceAtLeast(0)
 
-    val crystalTint = if (glass.isDark) {
-        colorScheme.surfaceContainerHigh.copy(alpha = 0.28f)
-    } else {
-        colorScheme.surfaceContainerLowest.copy(alpha = 0.38f)
-    }
-    val saturationFilter = remember {
-        ColorFilter.colorMatrix(
-            ColorMatrix().apply { setToSaturation(1.20f) }
-        )
-    }
-    val hazeStyle = remember(crystalTint, colorScheme.background, glass.isDark, saturationFilter) {
+    // Opposite contrast surface strictly for the floating bottom navigation bar:
+    // Light theme -> dark frosted bar (#1E1E1E / #2B2B2B); Dark theme -> light frosted bar (#FFF8F0 / #FFFFFF)
+    val navSurfaceBase = if (glass.isDark) Color(0xFFFFF8F0) else Color(0xFF1F1F1F)
+    val navSurfaceSolid = if (glass.isDark) Color(0xFFFFFFFF) else Color(0xFF2B2B2B)
+    val navContentUnselected = if (glass.isDark) Color(0xFF2B2B2B) else Color(0xFFFFF8F0)
+
+    val crystalTint = navSurfaceBase.copy(
+        alpha = if (glass.isDark) 0.88f else 0.86f
+    )
+    val saturationFilter = remember { FrostedBlurTokens.gentleSaturationFilter() }
+    val hazeStyle = remember(crystalTint, navSurfaceBase, glass.isDark, saturationFilter) {
         HazeBlurStyle {
             blurEnabled(true)
-            blurRadius(25.dp)
-            backgroundColor(colorScheme.background)
+            blurRadius(FrostedBlurTokens.NavPillBlurRadius)
+            backgroundColor(navSurfaceBase)
             colorEffects(
                 listOf(
                     HazeColorEffect.colorFilter(saturationFilter),
                     HazeColorEffect.tint(crystalTint)
                 )
             )
-            noiseFactor(if (glass.isDark) 0.035f else 0.02f)
+            fallbackColorEffect(
+                HazeColorEffect.tint(navSurfaceBase.copy(alpha = 0.96f))
+            )
+            noiseFactor(FrostedBlurTokens.noiseFactor(!glass.isDark))
         }
     }
 
@@ -114,29 +116,25 @@ fun <T> FloatingBottomNavBar(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = if (glass.isDark) 0.40f else 0.90f),
-                        colorScheme.primary.copy(alpha = 0.22f),
-                        Color.White.copy(alpha = if (glass.isDark) 0.10f else 0.32f)
+                        if (glass.isDark) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.28f),
+                        colorScheme.primary.copy(alpha = 0.28f),
+                        if (glass.isDark) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.10f)
                     )
                 ),
                 shape = CircleShape
             )
-            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.3.dp, intensity = 1.0f)
+            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.2.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
     } else if (!glass.useGlassEffect) {
         Modifier
             .clip(CircleShape)
-            .background(colorScheme.surfaceContainerHigh, CircleShape)
-            .border(1.dp, colorScheme.outlineVariant, CircleShape)
+            .background(navSurfaceSolid, CircleShape)
+            .border(1.dp, if (glass.isDark) Color(0xFFE0D7CD) else Color(0xFF3E3E3E), CircleShape)
     } else {
         Modifier
             .clip(CircleShape)
-            .background(
-                if (glass.isDark) colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
-                else colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
-                CircleShape
-            )
-            .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.6f), CircleShape)
-            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.25.dp, intensity = 0.95f)
+            .background(navSurfaceBase.copy(alpha = 0.94f), CircleShape)
+            .border(1.dp, if (glass.isDark) Color(0xFFE0D7CD) else Color(0xFF3E3E3E), CircleShape)
+            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.15.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
     }
 
     Box(
@@ -194,7 +192,7 @@ fun <T> FloatingBottomNavBar(
                     val isSelected = index == selectedIndex
                     val tint by animateColorAsState(
                         targetValue = if (isSelected) colorScheme.onPrimary
-                        else colorScheme.onSurface.copy(alpha = 0.86f),
+                        else navContentUnselected.copy(alpha = 0.90f),
                         animationSpec = tween(180),
                         label = "floating_nav_tint"
                     )
@@ -216,12 +214,17 @@ fun <T> FloatingBottomNavBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                            contentDescription = item.label,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        val customIcon = item.iconContent
+                        if (customIcon != null) {
+                            customIcon(isSelected, tint)
+                        } else {
+                            Icon(
+                                imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = item.label,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelSmall.copy(

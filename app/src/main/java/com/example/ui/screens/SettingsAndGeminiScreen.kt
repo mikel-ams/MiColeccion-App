@@ -1,7 +1,18 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +35,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -37,6 +49,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Storefront
@@ -90,18 +103,29 @@ import com.example.domain.model.CatalogProvider
 import com.example.ui.components.CustomSelectDropdown
 import com.example.ui.components.FloatingTopBlurHeader
 import com.example.ui.components.GelMotion
+import com.example.ui.components.ReportBottomBlurVisibility
 import com.example.ui.components.SegmentedSlider
+import com.example.ui.components.rememberBottomScrollBlurFactor
+import com.example.ui.theme.AccentColorVariant
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.TechMonoStyle
 import com.example.ui.theme.ThemeMode
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import com.example.domain.model.DEFAULT_TASAS_API_URL
+import com.example.domain.model.SubscriptionKind
+import com.example.domain.model.SubscriptionPricing
 import com.example.ui.theme.glassTopHighlight
 import com.example.ui.theme.liquidGlass
+import com.example.ui.viewmodel.ClientsUiEffect
+import com.example.ui.viewmodel.ClientsViewModel
 import com.example.ui.viewmodel.ExportAndSettingsViewModel
 import com.example.ui.viewmodel.VaultUiState
+import com.example.worker.SubscriptionAlertScheduler
+import androidx.compose.ui.text.input.KeyboardType
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
@@ -111,6 +135,7 @@ fun SettingsAndGeminiScreen(
     groups: List<CatalogGroup>,
     providers: List<CatalogProvider>,
     settingsViewModel: ExportAndSettingsViewModel,
+    clientsViewModel: ClientsViewModel,
     geminiVault: GeminiVault,
     onOpenDrawer: () -> Unit,
     onImportZip: () -> Unit,
@@ -149,16 +174,79 @@ fun SettingsAndGeminiScreen(
     val diagnosticsMessage by settingsViewModel.diagnosticsMessage.collectAsStateWithLifecycle()
     val isDiagnosticsBusy by settingsViewModel.isDiagnosticsBusy.collectAsStateWithLifecycle()
 
+    val clientsState by clientsViewModel.uiState.collectAsStateWithLifecycle()
+    var gestionRateUrlInput by remember(prefs.gestionRateUrl) { mutableStateOf(prefs.gestionRateUrl) }
+    var transferSurchargeInput by remember(prefs.clientTransferSurchargeCup) {
+        mutableStateOf(SubscriptionPricing.formatRate(prefs.clientTransferSurchargeCup))
+    }
+    var paymentCardInput by remember(prefs.paymentCardNumber) { mutableStateOf(prefs.paymentCardNumber) }
+    var paymentPhoneInput by remember(prefs.paymentPhoneNumber) { mutableStateOf(prefs.paymentPhoneNumber) }
+    var gestionFeedback by remember { mutableStateOf<String?>(null) }
+    var gestionError by remember { mutableStateOf<String?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        scope.launch {
+            settingsViewModel.setClientsNotificationsEnabled(granted)
+            if (granted) {
+                SubscriptionAlertScheduler.scheduleDailyMorningCheck(context)
+                gestionFeedback = "Alertas de vencimiento activadas (4 y 2 días antes)."
+                gestionError = null
+            } else {
+                SubscriptionAlertScheduler.cancel(context)
+                gestionError = "Permiso de notificaciones denegado. Puedes activarlo en Ajustes del sistema."
+            }
+        }
+    }
+
+    val googleAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            clientsViewModel.onGoogleAuthResult(context, result.data)
+        } else {
+            val msg = if (result.resultCode == Activity.RESULT_CANCELED) {
+                "Autorización de Google cancelada."
+            } else {
+                "No se recibió respuesta válida de Google (resultado ${result.resultCode})."
+            }
+            gestionError = msg
+            clientsViewModel.onGoogleAuthCancelled(msg)
+        }
+    }
+
+    LaunchedEffect(clientsViewModel) {
+        clientsViewModel.effects.collectLatest { effect ->
+            when (effect) {
+                is ClientsUiEffect.LaunchGoogleAuth -> {
+                    googleAuthLauncher.launch(
+                        IntentSenderRequest.Builder(effect.intentSender).build()
+                    )
+                }
+                is ClientsUiEffect.ShowMessage -> {
+                    gestionFeedback = effect.message
+                    gestionError = null
+                }
+                else -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         settingsViewModel.refreshDiagnostics()
     }
+
+    val scrollState = rememberScrollState()
+    val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
+    ReportBottomBlurVisibility(screenKey = "SETTINGS", visibility = bottomBlurVisibility)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(headerHazeState)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
                 .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -185,6 +273,103 @@ fun SettingsAndGeminiScreen(
                     onSelect = { mode -> scope.launch { settingsViewModel.setThemeMode(mode) } },
                     testTagPrefix = "theme_seg"
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Variante de tema",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AccentColorVariant.entries.forEach { variant ->
+                            val isSelected = prefs.accentVariant == variant && !prefs.dynamicColor
+                            Surface(
+                                onClick = {
+                                    scope.launch {
+                                        if (prefs.dynamicColor) {
+                                            settingsViewModel.setDynamicColor(false)
+                                        }
+                                        settingsViewModel.setAccentVariant(variant)
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) {
+                                    variant.swatch.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) variant.swatch else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .testTag("accent_variant_${variant.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(variant.swatch),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "${variant.label} seleccionado",
+                                                        tint = variant.onSwatch,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .align(Alignment.CenterVertically)
+                                                    .clip(CircleShape)
+                                                    .background(variant.secondarySwatch)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .align(Alignment.CenterVertically)
+                                                    .clip(CircleShape)
+                                                    .background(variant.tertiarySwatch)
+                                            )
+                                        }
+                                        Text(
+                                            text = variant.label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (variant == AccentColorVariant.OBSIDIANA_AMBAR) {
+                                        Text(
+                                            text = "Por defecto",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 SettingSwitchRow(
                     title = "Color dinámico (Material You)",
                     subtitle = "Usa la paleta del fondo de pantalla en Android 12+.",
@@ -743,6 +928,354 @@ fun SettingsAndGeminiScreen(
                 }
             }
 
+            // Gestión y Suscripciones (Google Sheets API v4 OAuth + payment placeholders)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.People, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Gestión y Suscripciones", style = MaterialTheme.typography.titleLarge)
+                }
+                Text(
+                    text = "Conecta tu cuenta de Google para acceder directamente a la pestaña Subscriptores. Al registrar pagos solo se modifica la columna D (la fórmula de la columna E queda intacta).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (clientsState.isGoogleConnected) {
+                                "Cuenta conectada"
+                            } else {
+                                "Cuenta de Google sin conectar"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (clientsState.isGoogleConnected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            text = when {
+                                clientsState.connectedEmail.isNotBlank() -> clientsState.connectedEmail
+                                clientsState.isGoogleConnected -> "Sesión autorizada en este dispositivo"
+                                else -> "El token de acceso vive solo en memoria; no se guarda ninguna contraseña."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                enabled = !clientsState.isAuthorizing,
+                                onClick = {
+                                    gestionError = null
+                                    gestionFeedback = null
+                                    clientsViewModel.startGoogleConnect(context)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_google_connect_button")
+                            ) {
+                                if (clientsState.isAuthorizing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Text(if (clientsState.isGoogleConnected) "Cambiar cuenta" else "Conectar Google")
+                                }
+                            }
+                            if (clientsState.isGoogleConnected) {
+                                OutlinedButton(
+                                    enabled = !clientsState.isAuthorizing,
+                                    onClick = {
+                                        gestionError = null
+                                        gestionFeedback = null
+                                        clientsViewModel.disconnectGoogle(context)
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("settings_google_disconnect_button")
+                                ) {
+                                    Text("Desconectar")
+                                }
+                            }
+                        }
+                        if (clientsState.allEntries.isNotEmpty()) {
+                            TextButton(
+                                onClick = { clientsViewModel.clearOfflineCache() },
+                                modifier = Modifier.testTag("settings_clear_gestion_cache_button")
+                            ) {
+                                Text("Limpiar copia local (${clientsState.allEntries.size} filas)")
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val liveExtra = SubscriptionPricing.parseFlexibleNumber(transferSurchargeInput)
+                        ?: if (transferSurchargeInput.trim() == "0") 0.0 else prefs.clientTransferSurchargeCup
+                    val liveBase = clientsState.baseRateCup
+                    val liveClientRate = SubscriptionPricing.applicableRateCup(
+                        kind = SubscriptionKind.CLIENT,
+                        baseRateCup = liveBase,
+                        clientSurchargeCup = liveExtra
+                    )
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Cambio obtenido de la API",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (liveBase != null) {
+                                        val proto = clientsState.rateLastProtocol.ifBlank { "guardada" }
+                                        "Base: ${SubscriptionPricing.formatRate(liveBase)} CUP · Clientes: ${SubscriptionPricing.formatRate(liveClientRate)} CUP ($proto)"
+                                    } else {
+                                        "Sin tasa consultada todavía"
+                                    },
+                                    style = TechMonoStyle,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            TextButton(
+                                enabled = !clientsState.isRefreshingRate,
+                                onClick = {
+                                    gestionError = null
+                                    gestionFeedback = null
+                                    clientsViewModel.refreshBaseRateAutomatically()
+                                },
+                                modifier = Modifier.testTag("settings_refresh_rate_button")
+                            ) {
+                                if (clientsState.isRefreshingRate) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Text("Consultar")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Alertas de vencimientos (4 y 2 días)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Revisión diaria por la mañana (aviso y factura)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = prefs.clientsNotificationsEnabled,
+                                onCheckedChange = { enable ->
+                                    if (!enable) {
+                                        scope.launch {
+                                            settingsViewModel.setClientsNotificationsEnabled(false)
+                                            SubscriptionAlertScheduler.cancel(context)
+                                            gestionFeedback = "Alertas de vencimiento desactivadas."
+                                        }
+                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        scope.launch {
+                                            settingsViewModel.setClientsNotificationsEnabled(true)
+                                            SubscriptionAlertScheduler.scheduleDailyMorningCheck(context)
+                                            gestionFeedback = "Alertas de vencimiento activadas (4 y 2 días antes)."
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("settings_clients_notifications_switch")
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = clientsState.baseRateInput,
+                    onValueChange = {
+                        clientsViewModel.updateBaseRateInput(it)
+                        gestionError = null
+                        gestionFeedback = null
+                    },
+                    label = { Text("Tasa base USD/CUP (manual o API)") },
+                    placeholder = { Text("Ej. 970") },
+                    supportingText = {
+                        val personalRate = SubscriptionPricing.applicableRateCup(
+                            kind = SubscriptionKind.PERSONAL,
+                            baseRateCup = clientsState.baseRateCup,
+                            clientSurchargeCup = prefs.clientTransferSurchargeCup
+                        )
+                        val clientRate = SubscriptionPricing.applicableRateCup(
+                            kind = SubscriptionKind.CLIENT,
+                            baseRateCup = clientsState.baseRateCup,
+                            clientSurchargeCup = prefs.clientTransferSurchargeCup
+                        )
+                        Text(
+                            if (clientsState.baseRateCup != null) {
+                                "Clientes: ${SubscriptionPricing.formatRate(clientRate)} CUP · Servicios: ${SubscriptionPricing.formatRate(personalRate)} CUP"
+                            } else {
+                                "Puedes escribirla aquí o consultarla desde la API."
+                            }
+                        )
+                    },
+                    suffix = { Text("CUP") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_base_rate_input")
+                )
+                OutlinedTextField(
+                    value = gestionRateUrlInput,
+                    onValueChange = {
+                        gestionRateUrlInput = it
+                        gestionError = null
+                        gestionFeedback = null
+                    },
+                    label = { Text("URL API de tasa base (HTTP/3)") },
+                    placeholder = { Text(DEFAULT_TASAS_API_URL) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_gestion_rate_url_input")
+                )
+                OutlinedTextField(
+                    value = transferSurchargeInput,
+                    onValueChange = {
+                        transferSurchargeInput = it
+                        gestionError = null
+                        gestionFeedback = null
+                    },
+                    label = { Text("Extra por transferencia (CUP)") },
+                    placeholder = { Text("Ej. 20") },
+                    supportingText = { Text("Se suma sobre la tasa base para cobrar a clientes.") },
+                    suffix = { Text("CUP") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_transfer_surcharge_input")
+                )
+                OutlinedTextField(
+                    value = paymentCardInput,
+                    onValueChange = {
+                        paymentCardInput = it
+                        gestionFeedback = null
+                    },
+                    label = { Text("Tarjeta para mensajes de pago") },
+                    placeholder = { Text("Sin configurar") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_payment_card_input")
+                )
+                OutlinedTextField(
+                    value = paymentPhoneInput,
+                    onValueChange = {
+                        paymentPhoneInput = it
+                        gestionFeedback = null
+                    },
+                    label = { Text("Teléfono para confirmar pago") },
+                    placeholder = { Text("Sin configurar") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_payment_phone_input")
+                )
+                Button(
+                    onClick = {
+                        val trimmedRate = gestionRateUrlInput.trim().ifBlank { DEFAULT_TASAS_API_URL }
+                        if (!trimmedRate.startsWith("https://", ignoreCase = true)) {
+                            gestionError = "La URL de tasa debe comenzar con https://"
+                            gestionFeedback = null
+                            return@Button
+                        }
+                        val extraRaw = transferSurchargeInput.trim()
+                        val parsedExtra = when {
+                            extraRaw.isEmpty() || extraRaw == "0" || extraRaw == "0.0" -> 0.0
+                            else -> SubscriptionPricing.parseFlexibleNumber(extraRaw)
+                        }
+                        if (parsedExtra == null || parsedExtra < 0.0 || parsedExtra > 10_000.0) {
+                            gestionError = "Ingresa un extra válido en CUP (0 a 10 000)."
+                            gestionFeedback = null
+                            return@Button
+                        }
+                        scope.launch {
+                            settingsViewModel.setGestionConfig(
+                                rateUrl = trimmedRate,
+                                paymentCard = paymentCardInput,
+                                paymentPhone = paymentPhoneInput,
+                                clientSurchargeCup = parsedExtra
+                            )
+                            gestionRateUrlInput = trimmedRate
+                            transferSurchargeInput = if (parsedExtra == 0.0) "0" else SubscriptionPricing.formatRate(parsedExtra)
+                            gestionError = null
+                            gestionFeedback = "Configuración de Gestión guardada localmente."
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_save_gestion_button")
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Guardar datos de Gestión")
+                }
+                gestionError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                gestionFeedback?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+
             // Internal Diagnostics card (v1.13.3 parity)
             Column(
                 modifier = Modifier
@@ -769,7 +1302,7 @@ fun SettingsAndGeminiScreen(
                     }
                 }
                 Text(
-                    "Formato compatible: datos/ v1.13.3",
+                    "Versión: ${com.example.BuildConfig.VERSION_NAME} (build ${com.example.BuildConfig.VERSION_CODE})\nFormato compatible: datos/ v1.13.3",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

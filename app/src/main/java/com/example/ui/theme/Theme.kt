@@ -4,6 +4,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
@@ -24,6 +25,53 @@ enum class ThemeMode {
     SYSTEM,
     DARK,
     LIGHT
+}
+
+enum class AccentColorVariant(
+    val label: String,
+    val shortLabel: String,
+    val swatch: Color,
+    val onSwatch: Color,
+    val secondarySwatch: Color,
+    val tertiarySwatch: Color,
+    val dailyGlowBorder: Color
+) {
+    OBSIDIANA_AMBAR(
+        label = "Obsidiana & Ámbar",
+        shortLabel = "Obsidiana",
+        swatch = ObsidianaPrimary,
+        onSwatch = ObsidianaOnPrimary,
+        secondarySwatch = ObsidianaSecondary,
+        tertiarySwatch = ObsidianaTertiary,
+        dailyGlowBorder = ObsidianaGlowBorder
+    ),
+    TERRACOTA_REFINADA(
+        label = "Terracota Refinada",
+        shortLabel = "Terracota",
+        swatch = TerracotaPrimary,
+        onSwatch = TerracotaOnPrimary,
+        secondarySwatch = TerracotaSecondary,
+        tertiarySwatch = TerracotaTertiary,
+        dailyGlowBorder = TerracotaGlowBorder
+    ),
+    PLATINO_COBALTO(
+        label = "Platino & Cobalto Sereno",
+        shortLabel = "Cobalto",
+        swatch = PlatinoPrimary,
+        onSwatch = PlatinoOnPrimary,
+        secondarySwatch = PlatinoSecondary,
+        tertiarySwatch = PlatinoTertiary,
+        dailyGlowBorder = PlatinoGlowBorder
+    );
+
+    companion object {
+        fun fromStoredName(raw: String?): AccentColorVariant = when (raw?.trim()) {
+            OBSIDIANA_AMBAR.name, "MUSTARD", "SAGE" -> OBSIDIANA_AMBAR
+            TERRACOTA_REFINADA.name, "ORANGE" -> TERRACOTA_REFINADA
+            PLATINO_COBALTO.name, "COBALT" -> PLATINO_COBALTO
+            else -> OBSIDIANA_AMBAR
+        }
+    }
 }
 
 @Immutable
@@ -49,13 +97,17 @@ data class GlassSettings(
 
 val LocalSemanticColors = staticCompositionLocalOf {
     SemanticColors(
-        available = StatusAvailableDark,
-        availableContainer = StatusAvailableContainerDark,
+        available = ObsidianaTertiary,
+        availableContainer = ObsidianaTertiaryContainerDark,
         outOfStock = StatusOutOfStockDark,
         outOfStockContainer = StatusOutOfStockContainerDark,
         onOrder = StatusOnOrderDark,
         onOrderContainer = StatusOnOrderContainerDark
     )
+}
+
+val LocalDailyGlowColor = staticCompositionLocalOf {
+    ObsidianaGlowBorder
 }
 
 val LocalGlassSettings = staticCompositionLocalOf {
@@ -67,69 +119,228 @@ val LocalGlassSettings = staticCompositionLocalOf {
     )
 }
 
-private val DarkColorScheme = darkColorScheme(
-    primary = AmberPrimaryDark,
-    onPrimary = AmberOnPrimaryDark,
-    primaryContainer = AmberPrimaryContainerDark,
-    onPrimaryContainer = AmberOnPrimaryContainerDark,
-    secondary = TerracottaSecondaryDark,
-    onSecondary = TerracottaOnSecondaryDark,
-    secondaryContainer = TerracottaSecondaryContainerDark,
-    onSecondaryContainer = TerracottaOnSecondaryContainerDark,
-    tertiary = WarmTertiaryDark,
-    onTertiary = WarmOnTertiaryDark,
-    tertiaryContainer = WarmTertiaryContainerDark,
-    onTertiaryContainer = WarmOnTertiaryContainerDark,
-    background = GraphiteBackground,
-    onBackground = CreamTextDark,
-    surface = GraphiteSurface,
-    onSurface = CreamTextDark,
-    surfaceVariant = GraphiteSurfaceContainerHigh,
-    onSurfaceVariant = MutedTextDark,
-    surfaceContainerLowest = GraphiteSurfaceContainerLowest,
-    surfaceContainerLow = GraphiteSurfaceContainerLow,
-    surfaceContainer = GraphiteSurfaceContainer,
-    surfaceContainerHigh = GraphiteSurfaceContainerHigh,
-    surfaceContainerHighest = GraphiteSurfaceContainerHighest,
-    outline = OutlineDark,
-    outlineVariant = OutlineVariantDark,
-    error = ErrorDark,
-    onError = OnErrorDark,
-    errorContainer = ErrorContainerDark,
-    onErrorContainer = OnErrorContainerDark
-)
+fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
+    AccentColorVariant.OBSIDIANA_AMBAR -> darkColorScheme(
+        primary = ObsidianaPrimary,
+        onPrimary = ObsidianaOnPrimary,
+        primaryContainer = ObsidianaPrimaryContainerDark,
+        onPrimaryContainer = ObsidianaOnPrimaryContainerDark,
+        secondary = ObsidianaSecondary,
+        onSecondary = ObsidianaOnPrimary,
+        secondaryContainer = ObsidianaSecondaryContainerDark,
+        onSecondaryContainer = ObsidianaOnSecondaryContainerDark,
+        tertiary = ObsidianaTertiary,
+        onTertiary = Color.White,
+        tertiaryContainer = ObsidianaTertiaryContainerDark,
+        onTertiaryContainer = ObsidianaTertiary,
+        background = EditorialDarkBackgroundWarm,
+        onBackground = EditorialDarkText,
+        surface = EditorialDarkSurface,
+        onSurface = EditorialDarkText,
+        surfaceVariant = EditorialDarkSurfaceHighest,
+        onSurfaceVariant = EditorialDarkMutedText,
+        surfaceContainerLowest = EditorialDarkSurfaceLowest,
+        surfaceContainerLow = EditorialDarkSurface,
+        surfaceContainer = EditorialDarkSurface,
+        surfaceContainerHigh = EditorialDarkSurfaceHigh,
+        surfaceContainerHighest = EditorialDarkSurfaceHighest,
+        outline = EditorialDarkOutline,
+        outlineVariant = EditorialDarkOutlineVariant,
+        error = ErrorDark,
+        onError = OnErrorDark,
+        errorContainer = ErrorContainerDark,
+        onErrorContainer = OnErrorContainerDark
+    )
+    AccentColorVariant.TERRACOTA_REFINADA -> darkColorScheme(
+        primary = TerracotaPrimary,
+        onPrimary = TerracotaOnPrimary,
+        primaryContainer = TerracotaPrimaryContainerDark,
+        onPrimaryContainer = TerracotaOnPrimaryContainerDark,
+        secondary = TerracotaSecondary,
+        onSecondary = Color(0xFF281B0E),
+        secondaryContainer = TerracotaSecondaryContainerDark,
+        onSecondaryContainer = TerracotaOnSecondaryContainerDark,
+        tertiary = TerracotaTertiary,
+        onTertiary = Color.White,
+        tertiaryContainer = TerracotaTertiaryContainerDark,
+        onTertiaryContainer = TerracotaTertiary,
+        background = EditorialDarkBackgroundWarm,
+        onBackground = EditorialDarkText,
+        surface = EditorialDarkSurface,
+        onSurface = EditorialDarkText,
+        surfaceVariant = EditorialDarkSurfaceHighest,
+        onSurfaceVariant = EditorialDarkMutedText,
+        surfaceContainerLowest = EditorialDarkSurfaceLowest,
+        surfaceContainerLow = EditorialDarkSurface,
+        surfaceContainer = EditorialDarkSurface,
+        surfaceContainerHigh = EditorialDarkSurfaceHigh,
+        surfaceContainerHighest = EditorialDarkSurfaceHighest,
+        outline = EditorialDarkOutline,
+        outlineVariant = EditorialDarkOutlineVariant,
+        error = ErrorDark,
+        onError = OnErrorDark,
+        errorContainer = ErrorContainerDark,
+        onErrorContainer = OnErrorContainerDark
+    )
+    AccentColorVariant.PLATINO_COBALTO -> darkColorScheme(
+        primary = PlatinoPrimary,
+        onPrimary = PlatinoOnPrimary,
+        primaryContainer = PlatinoPrimaryContainerDark,
+        onPrimaryContainer = PlatinoOnPrimaryContainerDark,
+        secondary = PlatinoSecondary,
+        onSecondary = Color(0xFF141821),
+        secondaryContainer = PlatinoSecondaryContainerDark,
+        onSecondaryContainer = PlatinoOnSecondaryContainerDark,
+        tertiary = PlatinoTertiary,
+        onTertiary = Color(0xFF06261B),
+        tertiaryContainer = PlatinoTertiaryContainerDark,
+        onTertiaryContainer = PlatinoTertiary,
+        background = EditorialDarkBackgroundCool,
+        onBackground = EditorialDarkText,
+        surface = EditorialDarkSurface,
+        onSurface = EditorialDarkText,
+        surfaceVariant = EditorialDarkSurfaceHighest,
+        onSurfaceVariant = EditorialDarkMutedText,
+        surfaceContainerLowest = EditorialDarkSurfaceLowest,
+        surfaceContainerLow = EditorialDarkSurface,
+        surfaceContainer = EditorialDarkSurface,
+        surfaceContainerHigh = EditorialDarkSurfaceHigh,
+        surfaceContainerHighest = EditorialDarkSurfaceHighest,
+        outline = EditorialDarkOutline,
+        outlineVariant = EditorialDarkOutlineVariant,
+        error = ErrorDark,
+        onError = OnErrorDark,
+        errorContainer = ErrorContainerDark,
+        onErrorContainer = OnErrorContainerDark
+    )
+}
 
-private val LightColorScheme = lightColorScheme(
-    primary = AmberPrimaryLight,
-    onPrimary = AmberOnPrimaryLight,
-    primaryContainer = AmberPrimaryContainerLight,
-    onPrimaryContainer = AmberOnPrimaryContainerLight,
-    secondary = TerracottaSecondaryLight,
-    onSecondary = TerracottaOnSecondaryLight,
-    secondaryContainer = TerracottaSecondaryContainerLight,
-    onSecondaryContainer = TerracottaOnSecondaryContainerLight,
-    tertiary = OliveTertiaryLight,
-    onTertiary = OliveOnTertiaryLight,
-    tertiaryContainer = OliveTertiaryContainerLight,
-    onTertiaryContainer = OliveOnTertiaryContainerLight,
-    background = CreamBackgroundLight,
-    onBackground = InkTextLight,
-    surface = CreamSurfaceLight,
-    onSurface = InkTextLight,
-    surfaceVariant = CreamSurfaceContainerHighLight,
-    onSurfaceVariant = MutedTextLight,
-    surfaceContainerLowest = CreamSurfaceContainerLowestLight,
-    surfaceContainerLow = CreamSurfaceContainerLowLight,
-    surfaceContainer = CreamSurfaceContainerLight,
-    surfaceContainerHigh = CreamSurfaceContainerHighLight,
-    surfaceContainerHighest = CreamSurfaceContainerHighestLight,
-    outline = OutlineLight,
-    outlineVariant = OutlineVariantLight,
-    error = ErrorLight,
-    onError = OnErrorLight,
-    errorContainer = ErrorContainerLight,
-    onErrorContainer = OnErrorContainerLight
-)
+fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
+    AccentColorVariant.OBSIDIANA_AMBAR -> lightColorScheme(
+        primary = ObsidianaPrimary,
+        onPrimary = ObsidianaOnPrimary,
+        primaryContainer = ObsidianaPrimaryContainerLight,
+        onPrimaryContainer = ObsidianaOnPrimaryContainerLight,
+        secondary = ObsidianaSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = ObsidianaSecondaryContainerLight,
+        onSecondaryContainer = ObsidianaOnSecondaryContainerLight,
+        tertiary = ObsidianaTertiary,
+        onTertiary = Color.White,
+        tertiaryContainer = ObsidianaTertiaryContainerLight,
+        onTertiaryContainer = Color(0xFF124533),
+        background = EditorialLightBackground,
+        onBackground = EditorialLightText,
+        surface = EditorialLightSurface,
+        onSurface = EditorialLightText,
+        surfaceVariant = EditorialLightSurfaceHigh,
+        onSurfaceVariant = EditorialLightMutedText,
+        surfaceContainerLowest = EditorialLightSurface,
+        surfaceContainerLow = EditorialLightSurface,
+        surfaceContainer = EditorialLightSurface,
+        surfaceContainerHigh = EditorialLightSurfaceHigh,
+        surfaceContainerHighest = EditorialLightSurfaceHighest,
+        outline = EditorialLightOutline,
+        outlineVariant = EditorialLightOutlineVariant,
+        error = ErrorLight,
+        onError = OnErrorLight,
+        errorContainer = ErrorContainerLight,
+        onErrorContainer = OnErrorContainerLight
+    )
+    AccentColorVariant.TERRACOTA_REFINADA -> lightColorScheme(
+        primary = TerracotaPrimary,
+        onPrimary = TerracotaOnPrimary,
+        primaryContainer = TerracotaPrimaryContainerLight,
+        onPrimaryContainer = TerracotaOnPrimaryContainerLight,
+        secondary = TerracotaSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = TerracotaSecondaryContainerLight,
+        onSecondaryContainer = TerracotaOnSecondaryContainerLight,
+        tertiary = TerracotaTertiary,
+        onTertiary = Color.White,
+        tertiaryContainer = TerracotaTertiaryContainerLight,
+        onTertiaryContainer = Color(0xFF0E3D2C),
+        background = EditorialLightBackground,
+        onBackground = EditorialLightText,
+        surface = EditorialLightSurface,
+        onSurface = EditorialLightText,
+        surfaceVariant = EditorialLightSurfaceHigh,
+        onSurfaceVariant = EditorialLightMutedText,
+        surfaceContainerLowest = EditorialLightSurface,
+        surfaceContainerLow = EditorialLightSurface,
+        surfaceContainer = EditorialLightSurface,
+        surfaceContainerHigh = EditorialLightSurfaceHigh,
+        surfaceContainerHighest = EditorialLightSurfaceHighest,
+        outline = EditorialLightOutline,
+        outlineVariant = EditorialLightOutlineVariant,
+        error = ErrorLight,
+        onError = OnErrorLight,
+        errorContainer = ErrorContainerLight,
+        onErrorContainer = OnErrorContainerLight
+    )
+    AccentColorVariant.PLATINO_COBALTO -> lightColorScheme(
+        primary = PlatinoPrimary,
+        onPrimary = PlatinoOnPrimary,
+        primaryContainer = PlatinoPrimaryContainerLight,
+        onPrimaryContainer = PlatinoOnPrimaryContainerLight,
+        secondary = PlatinoSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = PlatinoSecondaryContainerLight,
+        onSecondaryContainer = PlatinoOnSecondaryContainerLight,
+        tertiary = PlatinoTertiary,
+        onTertiary = Color.White,
+        tertiaryContainer = PlatinoTertiaryContainerLight,
+        onTertiaryContainer = Color(0xFF0B4932),
+        background = EditorialLightBackground,
+        onBackground = EditorialLightText,
+        surface = EditorialLightSurface,
+        onSurface = EditorialLightText,
+        surfaceVariant = EditorialLightSurfaceHigh,
+        onSurfaceVariant = EditorialLightMutedText,
+        surfaceContainerLowest = EditorialLightSurface,
+        surfaceContainerLow = EditorialLightSurface,
+        surfaceContainer = EditorialLightSurface,
+        surfaceContainerHigh = EditorialLightSurfaceHigh,
+        surfaceContainerHighest = EditorialLightSurfaceHighest,
+        outline = EditorialLightOutline,
+        outlineVariant = EditorialLightOutlineVariant,
+        error = ErrorLight,
+        onError = OnErrorLight,
+        errorContainer = ErrorContainerLight,
+        onErrorContainer = OnErrorContainerLight
+    )
+}
+
+fun buildSemanticColors(variant: AccentColorVariant, darkTheme: Boolean): SemanticColors {
+    val availableColor = variant.tertiarySwatch
+    val availableContainer = when (variant) {
+        AccentColorVariant.OBSIDIANA_AMBAR ->
+            if (darkTheme) ObsidianaTertiaryContainerDark else ObsidianaTertiaryContainerLight
+        AccentColorVariant.TERRACOTA_REFINADA ->
+            if (darkTheme) TerracotaTertiaryContainerDark else TerracotaTertiaryContainerLight
+        AccentColorVariant.PLATINO_COBALTO ->
+            if (darkTheme) PlatinoTertiaryContainerDark else PlatinoTertiaryContainerLight
+    }
+    return if (darkTheme) {
+        SemanticColors(
+            available = availableColor,
+            availableContainer = availableContainer,
+            outOfStock = StatusOutOfStockDark,
+            outOfStockContainer = StatusOutOfStockContainerDark,
+            onOrder = StatusOnOrderDark,
+            onOrderContainer = StatusOnOrderContainerDark
+        )
+    } else {
+        SemanticColors(
+            available = availableColor,
+            availableContainer = availableContainer,
+            outOfStock = StatusOutOfStockLight,
+            outOfStockContainer = StatusOutOfStockContainerLight,
+            onOrder = StatusOnOrderLight,
+            onOrderContainer = StatusOnOrderContainerLight
+        )
+    }
+}
 
 val ExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
@@ -141,7 +352,8 @@ val ExpressiveShapes = Shapes(
 
 @Composable
 fun MiColeccionTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accentVariant: AccentColorVariant = AccentColorVariant.OBSIDIANA_AMBAR,
     dynamicColor: Boolean = false,
     reduceTransparency: Boolean = false,
     content: @Composable () -> Unit
@@ -157,30 +369,16 @@ fun MiColeccionTheme(
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+        darkTheme -> remember(accentVariant) { buildDarkColorScheme(accentVariant) }
+        else -> remember(accentVariant) { buildLightColorScheme(accentVariant) }
     }
 
-    val semanticColors = remember(darkTheme) {
-        if (darkTheme) {
-            SemanticColors(
-                available = StatusAvailableDark,
-                availableContainer = StatusAvailableContainerDark,
-                outOfStock = StatusOutOfStockDark,
-                outOfStockContainer = StatusOutOfStockContainerDark,
-                onOrder = StatusOnOrderDark,
-                onOrderContainer = StatusOnOrderContainerDark
-            )
-        } else {
-            SemanticColors(
-                available = StatusAvailableLight,
-                availableContainer = StatusAvailableContainerLight,
-                outOfStock = StatusOutOfStockLight,
-                outOfStockContainer = StatusOutOfStockContainerLight,
-                onOrder = StatusOnOrderLight,
-                onOrderContainer = StatusOnOrderContainerLight
-            )
-        }
+    val semanticColors = remember(accentVariant, darkTheme) {
+        buildSemanticColors(accentVariant, darkTheme)
+    }
+
+    val dailyGlowColor = remember(accentVariant, dynamicColor, colorScheme.primary) {
+        if (dynamicColor) colorScheme.primary.copy(alpha = 0.35f) else accentVariant.dailyGlowBorder
     }
 
     val reduceMotion = remember(context) {
@@ -205,6 +403,7 @@ fun MiColeccionTheme(
 
     CompositionLocalProvider(
         LocalSemanticColors provides semanticColors,
+        LocalDailyGlowColor provides dailyGlowColor,
         LocalGlassSettings provides glassSettings
     ) {
         MaterialExpressiveTheme(

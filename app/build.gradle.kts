@@ -13,11 +13,11 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.micoleccion.rkvxmq"
+    applicationId = "com.ams.thecatalog"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 15
+    versionName = "2.8.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -103,6 +103,19 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Automatically mirror the compiled debug APK into root outputs/ with SemVer naming.
+tasks.register<Copy>("copyDebugApkToOutputs") {
+  val apkDir = layout.buildDirectory.dir("outputs/apk/debug")
+  val outName =
+    "MiColeccion-v${android.defaultConfig.versionName ?: "0.0.0"}-b${android.defaultConfig.versionCode ?: 1}.apk"
+  from(apkDir.map { it.file("app-debug.apk") })
+  into(layout.projectDirectory.dir("../outputs"))
+  rename("app-debug\\.apk", outName)
+}
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+  finalizedBy("copyDebugApkToOutputs")
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -152,6 +165,9 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.play.services.auth)
+  implementation(libs.play.services.cronet)
+  implementation(libs.androidx.work.runtime.ktx)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

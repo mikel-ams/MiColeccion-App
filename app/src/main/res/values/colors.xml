@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="graphite_background">#FF141210</color>
-    <color name="amber_primary">#FFE6A15C</color>
-    <color name="terracotta_accent">#FFD96B43</color>
-    <color name="cream_text">#FFF4EFEA</color>
+    <color name="graphite_background">#FF121110</color>
+    <color name="cream_background">#FFFFF8F0</color>
+    <color name="amber_primary">#FFE5B567</color>
+    <color name="terracotta_accent">#FFA68A56</color>
+    <color name="cream_text">#FFFFF8F0</color>
 </resources>

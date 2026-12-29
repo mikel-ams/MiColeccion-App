@@ -39,7 +39,7 @@ class MuseZipGenerator(
     ): String {
         if (selectedProducts.isEmpty()) return "Selecciona al menos un producto o variante para generar la vista previa."
         val sb = StringBuilder()
-        sb.appendLine("# Lista Unificada Muse")
+        sb.appendLine("# Lista Unificada Zips")
         sb.appendLine()
         selectedProducts.forEachIndexed { idx, prod ->
             sb.appendLine("## ${idx + 1}. ${prod.name}")

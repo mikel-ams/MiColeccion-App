@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.MiColeccion" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@color/graphite_background</item>
+        <item name="android:windowBackground">@color/cream_background</item>
     </style>
 </resources>

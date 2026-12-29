@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.graphics.BlurMaskFilter
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -44,7 +48,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -53,7 +60,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -61,9 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.GlowAmber
-import com.example.ui.theme.GlowCream
-import com.example.ui.theme.GlowTerracotta
+import com.example.ui.theme.LocalDailyGlowColor
 import com.example.ui.theme.LocalGlassSettings
 import com.example.ui.theme.liquidGlass
 import kotlin.math.PI
@@ -260,78 +270,171 @@ fun <T> CustomSelectDropdown(
 }
 
 /**
- * Container with a seamless rotating luminous gradient border trail for the
- * Daily Suggestions hero card. Draws a full-diagonal rotating circle behind an
- * inset inner surface so corners are never clipped on rectangular cards.
- * Respects system reduced motion.
+ * Container surrounded by a single, continuous Gaussian-blurred aura derived dynamically from the
+ * active theme's accent palette (`primary`, `secondary`, `primaryContainer`).
+ * Subtle and hugged tightly to the card border with zero stepped rings or bands.
+ * Uses hardware [Modifier.blur] on Android 12+ and [BlurMaskFilter] on API 24-30.
  */
 @Composable
 fun DailyGlowCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 28.dp,
-    borderWidth: Dp = 2.5.dp,
+    borderWidth: Dp = 1.25.dp,
     content: @Composable () -> Unit
 ) {
     val glass = LocalGlassSettings.current
-    val angle = if (glass.reduceMotion) {
-        35f
+    val phase = if (glass.reduceMotion) {
+        0.35f
     } else {
-        val infiniteTransition = rememberInfiniteTransition(label = "daily_glow_transition")
-        val animatedAngle by infiniteTransition.animateFloat(
+        val infiniteTransition = rememberInfiniteTransition(label = "daily_aura_transition")
+        val animatedPhase by infiniteTransition.animateFloat(
             initialValue = 0f,
-            targetValue = 360f,
+            targetValue = (2 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 6500, easing = LinearEasing),
+                animation = tween(durationMillis = 8200, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "daily_glow_angle"
+            label = "daily_aura_phase"
         )
-        animatedAngle
+        animatedPhase
     }
 
     val outerShape = RoundedCornerShape(cornerRadius)
     val innerRadius = (cornerRadius - borderWidth).coerceAtLeast(8.dp)
     val innerShape = RoundedCornerShape(innerRadius)
     val baseSurface = MaterialTheme.colorScheme.surfaceContainerLow
-    val subtleRing = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val isDark = baseSurface.luminance() < 0.5f
 
-    Box(
-        modifier = modifier
-            .clip(outerShape)
-            .background(subtleRing)
-    ) {
-        // Rotating full-diagonal sweep gradient masked strictly to the outer rounded rect
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val diagonalRadius = kotlin.math.hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.55f
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentSecondary = MaterialTheme.colorScheme.secondary
+    val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val glowVariant = LocalDailyGlowColor.current
 
-            rotate(degrees = angle, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        0.00f to Color.Transparent,
-                        0.45f to GlowTerracotta.copy(alpha = 0.16f),
-                        0.68f to GlowTerracotta.copy(alpha = 0.55f),
-                        0.82f to GlowAmber.copy(alpha = 0.92f),
-                        0.91f to GlowCream,
-                        0.97f to GlowAmber.copy(alpha = 0.45f),
-                        1.00f to Color.Transparent,
-                        center = center
-                    ),
-                    radius = diagonalRadius,
-                    center = center
-                )
+    // Harmonious tonal variations anchored strictly to the active app accent
+    val toneBright = lerp(accentPrimary, Color.White, if (isDark) 0.30f else 0.18f)
+    val tonePeak = lerp(accentPrimary, glowVariant.copy(alpha = 1f), 0.40f)
+    val toneWarm = lerp(accentPrimary, accentSecondary, 0.55f)
+    val toneDeep = lerp(accentSecondary, accentContainer, if (isDark) 0.32f else 0.16f)
+
+    // Subtle breath tightly hugging the border
+    val breath = 0.85f + 0.15f * sin(phase)
+    val auraAlpha = ((if (isDark) 0.52f else 0.38f) * breath).coerceIn(0f, 0.65f)
+    val auraColors = remember(toneBright, tonePeak, toneWarm, toneDeep, auraAlpha) {
+        listOf(
+            toneBright.copy(alpha = auraAlpha),
+            tonePeak.copy(alpha = auraAlpha * 0.94f),
+            toneWarm.copy(alpha = auraAlpha * 0.88f),
+            toneDeep.copy(alpha = auraAlpha * 0.82f),
+            toneBright.copy(alpha = auraAlpha)
+        )
+    }
+
+    Box(modifier = modifier) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Single real Gaussian-blurred perimeter aura — zero concentric bands
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .blur(radius = 10.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                    .drawBehind {
+                        val w = size.width
+                        val h = size.height
+                        val crPx = cornerRadius.toPx()
+                        val padPx = 1.dp.toPx()
+                        val strokePx = 4.5.dp.toPx()
+                        val driftX = cos(phase) * (w * 0.22f)
+                        val driftY = sin(phase) * (h * 0.20f)
+                        val brush = Brush.linearGradient(
+                            colors = auraColors,
+                            start = Offset(driftX, -driftY * 0.4f),
+                            end = Offset(w - driftX, h + driftY * 0.4f)
+                        )
+                        drawRoundRect(
+                            brush = brush,
+                            topLeft = Offset(-padPx, -padPx),
+                            size = Size(w + padPx * 2f, h + padPx * 2f),
+                            cornerRadius = CornerRadius(crPx + padPx, crPx + padPx),
+                            style = Stroke(width = strokePx)
+                        )
+                    }
+            )
+        } else {
+            // Single BlurMaskFilter aura for API 24-30 — continuous Gaussian falloff, zero layers
+            val blurPaint = remember {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                }
             }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 0f || h <= 0f) return@drawBehind
+                        val crPx = cornerRadius.toPx()
+                        val padPx = 1.dp.toPx()
+                        val driftX = cos(phase) * (w * 0.22f)
+                        val driftY = sin(phase) * (h * 0.20f)
+                        blurPaint.strokeWidth = 5.dp.toPx()
+                        blurPaint.maskFilter = BlurMaskFilter(9.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                        blurPaint.shader = LinearGradient(
+                            driftX,
+                            -driftY * 0.4f,
+                            w - driftX,
+                            h + driftY * 0.4f,
+                            auraColors.map { it.toArgb() }.toIntArray(),
+                            null,
+                            Shader.TileMode.CLAMP
+                        )
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawRoundRect(
+                                -padPx,
+                                -padPx,
+                                w + padPx,
+                                h + padPx,
+                                crPx + padPx,
+                                crPx + padPx,
+                                blurPaint
+                            )
+                        }
+                    }
+            )
         }
 
-        // Solid inner card surface inset by borderWidth so only the crisp glowing perimeter shows
+        // Crisp hairline gradient edge + solid inner surface so text stays sharp and high-contrast
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(borderWidth)
-                .clip(innerShape)
-                .background(baseSurface)
+                .clip(outerShape)
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            toneBright.copy(alpha = (if (isDark) 0.48f else 0.42f) * breath),
+                            tonePeak.copy(alpha = if (isDark) 0.34f else 0.30f),
+                            toneWarm.copy(alpha = if (isDark) 0.40f else 0.34f),
+                            toneDeep.copy(alpha = if (isDark) 0.28f else 0.24f)
+                        ),
+                        start = Offset(
+                            x = if (glass.reduceMotion) 0f else cos(phase) * 180f,
+                            y = 0f
+                        ),
+                        end = Offset(
+                            x = 640f,
+                            y = if (glass.reduceMotion) 400f else 400f + sin(phase) * 160f
+                        )
+                    )
+                )
         ) {
-            content()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(borderWidth)
+                    .clip(innerShape)
+                    .background(baseSurface)
+            ) {
+                content()
+            }
         }
     }
 }

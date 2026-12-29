@@ -17,4 +17,5 @@ local.properties
 .env
 debug.keystore
 .android-preview/
-/outputs/
+/datos.zip
+/Mi_coleccion_Muse_lista_unificada.zip

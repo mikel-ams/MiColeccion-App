@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Menu
@@ -54,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import com.example.ui.components.FloatingTopBlurHeader
+import com.example.ui.components.ProgressiveBottomBlurBand
+import com.example.ui.components.rememberBottomScrollBlurFactor
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.Alignment
@@ -98,16 +102,22 @@ fun ExportImageScreen(
     exportState: ExportEditorState,
     viewModel: ExportAndSettingsViewModel,
     mediaStorage: MediaStorageManager,
-    onOpenDrawer: () -> Unit
+    onOpenDrawer: () -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
+    if (onBack != null) {
+        androidx.activity.compose.BackHandler(onBack = onBack)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val graphicsLayer = rememberGraphicsLayer()
     var isRendering by remember { mutableStateOf(false) }
     val headerHazeState = rememberHazeState()
+    val scrollState = rememberScrollState()
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
 
     val selectedProduct = products.firstOrNull { it.id == exportState.selectedProductId }
@@ -138,7 +148,7 @@ fun ExportImageScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
                 .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -353,6 +363,13 @@ fun ExportImageScreen(
         }
         }
 
+        val exportScrollBlurFactor = rememberBottomScrollBlurFactor(scrollState)
+        ProgressiveBottomBlurBand(
+            hazeState = headerHazeState,
+            targetVisibility = if (selectedProduct == null) 0f else exportScrollBlurFactor,
+            height = navBottomPad + 42.dp
+        )
+
         FloatingTopBlurHeader(
             hazeState = headerHazeState,
             modifier = Modifier
@@ -362,8 +379,20 @@ fun ExportImageScreen(
             TopAppBar(
                 title = { Text("Exportar fichas", style = MaterialTheme.typography.headlineMedium) },
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("export_back_button")
+                        ) {
+                            Icon(
+                                androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Volver"
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = onOpenDrawer) {
+                            Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -383,28 +412,28 @@ private fun PromoAdCardPreview(
 ) {
     val (bgBrush, textColor, mutedColor, accentColor) = when (state.cardTheme) {
         AdCardTheme.GRAPHITE_AMBER -> Quad(
-            Brush.verticalGradient(listOf(Color(0xFF1F1A16), Color(0xFF110F0D))),
-            Color(0xFFF6F1EB),
-            Color(0xFFCBBBA8),
-            Color(0xFFE6A15C)
+            Brush.verticalGradient(listOf(Color(0xFF1E1D1B), Color(0xFF121110))),
+            Color(0xFFFFF8F0),
+            Color(0xFFC8BFB5),
+            Color(0xFFE5B567)
         )
         AdCardTheme.TERRACOTTA_WARM -> Quad(
-            Brush.verticalGradient(listOf(Color(0xFF8C391F), Color(0xFF3E190E))),
-            Color(0xFFFFF5EE),
-            Color(0xFFF2C6B4),
-            Color(0xFFFFCC80)
+            Brush.verticalGradient(listOf(Color(0xFFD96B43), Color(0xFF4B2214))),
+            Color(0xFFFFF8F0),
+            Color(0xFFF3DFC8),
+            Color(0xFFC49A6C)
         )
         AdCardTheme.CREAM_MINIMAL -> Quad(
-            Brush.verticalGradient(listOf(Color(0xFFFDFBF7), Color(0xFFEFE7DC))),
-            Color(0xFF1F1A17),
-            Color(0xFF5D5045),
-            Color(0xFFB36B00)
+            Brush.verticalGradient(listOf(Color(0xFFFFF8F0), Color(0xFFF5ECE2))),
+            Color(0xFF2B2B2B),
+            Color(0xFF5E5650),
+            Color(0xFFE5B567)
         )
         AdCardTheme.WHITE_PURE -> Quad(
-            Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFAFAFA))),
-            Color(0xFF171412),
-            Color(0xFF5A4E43),
-            Color(0xFFB36B00)
+            Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFFF8F0))),
+            Color(0xFF2B2B2B),
+            Color(0xFF5E5650),
+            Color(0xFFE5B567)
         )
     }
     val isLightCard = state.cardTheme == AdCardTheme.CREAM_MINIMAL || state.cardTheme == AdCardTheme.WHITE_PURE
@@ -458,7 +487,7 @@ private fun PromoAdCardPreview(
                             Icon(
                                 imageVector = Icons.Rounded.Phone,
                                 contentDescription = "Teléfono",
-                                tint = if (isLightCard) Color.White else Color(0xFF2B1700),
+                                tint = Color(0xFF141210),
                                 modifier = Modifier.size(12.dp)
                             )
                         }
