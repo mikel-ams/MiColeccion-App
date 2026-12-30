@@ -164,6 +164,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.logic.WhatsAppMessageComposer
+import com.example.domain.model.CatalogMonthlyProfit
 import com.example.domain.model.CatalogGroup
 import com.example.domain.model.ClientsViewMode
 import com.example.domain.model.EligibleServiceProduct
@@ -222,6 +223,14 @@ fun ClientsScreen(
         ServiceProductMatcher.eligibleProducts(catalogProducts, catalogGroups)
     }
     val context = LocalContext.current
+    val profitPrefs = remember(context) { context.getSharedPreferences("monthly_profit_provider", 0) }
+    var profitRevision by remember { mutableIntStateOf(0) }
+    val providerSelection: (String, String) -> String? = { key, id -> profitPrefs.getString("$key:$id", null) }
+    val monthlyProfit = remember(uiState.allEntries, uiState.serviceProductLinks, eligibleServiceProducts,
+        uiState.serviceCosts, uiState.today, uiState.baseRateCup, uiState.clientSurchargeCup, profitRevision) {
+        CatalogMonthlyProfit.calculate(uiState.allEntries, uiState.serviceProductLinks, eligibleServiceProducts,
+            uiState.serviceCosts, uiState.today, uiState.baseRateCup, uiState.clientSurchargeCup, providerSelection)
+    }
     val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
     val headerHazeState = rememberHazeState()
@@ -231,6 +240,7 @@ fun ClientsScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
 
+    var showPaymentHistory by remember { mutableStateOf(false) }
     var paymentTarget by remember { mutableStateOf<SubscriptionEntry?>(null) }
     var paymentDateDraft by remember { mutableStateOf("") }
     var paymentDateError by remember { mutableStateOf<String?>(null) }
@@ -557,7 +567,7 @@ fun ClientsScreen(
                         dueSoonCount = uiState.dueSoonCount,
                         overdueCount = uiState.overdueCount,
                         totalClientsCount = uiState.activeClientsCount,
-                        profitSummary = uiState.profitSummary,
+                        profitSummary = monthlyProfit.summary,
                         baseRateCup = uiState.baseRateCup,
                         clientSurchargeCup = uiState.clientSurchargeCup,
                         onOpenServiceCosts = { showServiceCostsDialog = true },
@@ -712,14 +722,19 @@ fun ClientsScreen(
                 }
 
                 if (uiState.viewMode == ClientsViewMode.SUMMARY) {
+                    item(key = "payment_history") {
+                        OutlinedButton(onClick = { showPaymentHistory = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Text("Historial de pagos")
+                        }
+                    }
                     item(key = "monthly_catalog_profit") {
                         MonthlyCatalogProfitCard(
-                            entries = uiState.allEntries,
-                            links = uiState.serviceProductLinks,
-                            products = catalogProducts,
-                            today = uiState.today,
-                            baseRate = uiState.baseRateCup,
-                            surcharge = uiState.clientSurchargeCup,
+                            result = monthlyProfit,
+                            selectedProvider = providerSelection,
+                            onSelectProvider = { key, id, provider ->
+                                profitPrefs.edit().putString("$key:$id", provider).apply()
+                                profitRevision++
+                            },
                             onLinks = { showServiceLinks = true },
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
@@ -1513,12 +1528,16 @@ fun ClientsScreen(
         )
     }
 
+    if (showPaymentHistory) {
+        WorkspaceHistoryDialog(context, payments = true, onDismiss = { showPaymentHistory = false },
+            onRestore = { viewModel.restorePayment(context, it) })
+    }
     if (showServiceCostsDialog) {
         ServiceCostsDialog(
             costs = uiState.serviceCosts,
             links = uiState.serviceProductLinks,
             eligibleProducts = eligibleServiceProducts,
-            missingServices = uiState.profitSummary.missingServices,
+            missingServices = monthlyProfit.summary.missingServices,
             fileHint = remember(context) { ServiceCostCodec.filePathHint(context) },
             onSaveCost = { name, cost -> viewModel.saveServiceCost(context, name, cost) },
             onDeleteCost = { name -> viewModel.removeServiceCost(context, name) },
@@ -1889,7 +1908,7 @@ private fun ClientsTopOverviewCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Ganancias",
+                                text = if (profitSummary.matchedCostClientsCount < profitSummary.totalClientsCount) "Ganancia parcial" else "Ganancia mensual",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1
@@ -1904,7 +1923,7 @@ private fun ClientsTopOverviewCard(
                     }
                     Text(
                         text = if (profitSummary.hasAnyConfiguredProfit) {
-                            SubscriptionPricing.formatUsd(profitSummary.totalProfitUsd)
+                            profitSummary.totalProfitUsd?.let { String.format(Locale.US, "%.2f USD", it) } ?: "—"
                         } else {
                             "Configurar"
                         },
@@ -1914,7 +1933,7 @@ private fun ClientsTopOverviewCard(
                     )
                     val subtitle = when {
                         profitSummary.totalProfitCup != null ->
-                            "${SubscriptionPricing.formatCupSpaceSeparated(profitSummary.totalProfitCup)} · ${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount}"
+                            "${String.format(Locale.US, "%,.0f CUP", profitSummary.totalProfitCup)} · ${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount}"
                         profitSummary.hasAnyConfiguredProfit ->
                             "${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount} con costo"
                         else ->

@@ -424,7 +424,7 @@ object SubscriptionSheetParser {
     private fun jsonArrayToMatrix(arr: JSONArray): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         for (i in 0 until arr.length()) {
-            val rowArr = arr.optJSONArray(i) ?: continue
+            val rowArr = arr.optJSONArray(i) ?: JSONArray()
             val cells = MutableList(8) { colIdx ->
                 if (colIdx < rowArr.length() && !rowArr.isNull(colIdx)) {
                     rowArr.opt(colIdx)?.toString().orEmpty().trim()
@@ -477,6 +477,7 @@ object SubscriptionSheetParser {
                 ?.toInt()?.takeIf { it > 0 && it <= 120 }
             val email = cols[7]
 
+            if (clientName.isBlank() && service.isBlank()) return@forEachIndexed
             seenContentInSection = true
             entries.add(
                 SubscriptionEntry(
@@ -499,7 +500,7 @@ object SubscriptionSheetParser {
     private fun isHeaderRow(cols: List<String>): Boolean {
         val a = cols[0].lowercase(Locale.ROOT)
         val c = cols[2].lowercase(Locale.ROOT)
-        return (a == "cliente" || a.startsWith("cliente") || a == "nombre") &&
+        return (normalizeServiceKey(a).startsWith("gestion de subscriptores") || normalizeServiceKey(a).startsWith("gestion de suscriptores")) || (a == "cliente" || a.startsWith("cliente") || a == "nombre") &&
             (c.contains("servicio") || cols[3].lowercase(Locale.ROOT).contains("fecha"))
     }
 

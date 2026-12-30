@@ -20,8 +20,9 @@ class AppContainer(context: Context) {
     val database: AppDatabase by lazy { AppDatabase.create(appContext) }
     val preferencesRepository: PreferencesRepository by lazy { PreferencesRepository(appContext) }
     val mediaStorageManager: MediaStorageManager by lazy { MediaStorageManager(appContext) }
+    val workspaceHistory by lazy { com.example.data.local.WorkspaceHistory(appContext, preferencesRepository) }
     val catalogRepository: CatalogRepository by lazy {
-        CatalogRepository(database, database.catalogDao())
+        CatalogRepository(database, database.catalogDao(), history = workspaceHistory)
     }
     val zipCatalogService: ZipCatalogService by lazy {
         ZipCatalogService(appContext, catalogRepository, mediaStorageManager)

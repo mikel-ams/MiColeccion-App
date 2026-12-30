@@ -38,7 +38,8 @@ import java.util.UUID
 class CatalogRepository(
     private val database: AppDatabase,
     private val dao: CatalogDao,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val history: com.example.data.local.WorkspaceHistory? = null
 ) {
     val groupsFlow: Flow<List<CatalogGroup>> = dao.observeGroups().map { list ->
         list.map { CatalogGroup(it.id, it.name, it.sortOrder, it.parentId, it.iconName) }
@@ -131,7 +132,21 @@ class CatalogRepository(
         runCatching { dao.searchProductIdsFts(matchExpr).toSet() }.getOrDefault(emptySet())
     }
 
+    private suspend fun snapshot(action: String) {
+        history?.catalogSnapshot(action, getAllProductsSnapshot(), getAllGroupsSnapshot(), getAllProvidersSnapshot())
+    }
+
+    suspend fun restoreCatalogSnapshot(raw: org.json.JSONObject) {
+        require(raw.optString("type") == "catalogo") { "Registro no restaurable" }
+        val files = raw.getJSONObject("products")
+        val bundle = MarkdownManifestParser.parseBundle(null, files.keys().asSequence().associateWith { files.getString(it) },
+            gruposJson = raw.getString("groups"), proveedoresJson = raw.getString("providers"), coloresJson = raw.getString("colors"))
+        require(bundle.warnings.isEmpty() && bundle.products.size == files.length()) { "Snapshot inválido" }
+        importBundleTransactionally(bundle.products, bundle.groups, bundle.providers, ZipImportMode.REPLACE)
+    }
+
     suspend fun saveProduct(product: Product) = withContext(ioDispatcher) {
+        snapshot("Editar / crear producto: ${product.name}")
         val groupName = product.groupId?.let { gid ->
             dao.getAllGroups().firstOrNull { it.id == gid }?.name ?: product.groupName.orEmpty()
         }.orEmpty()
@@ -209,6 +224,7 @@ class CatalogRepository(
     }
 
     suspend fun deleteProduct(productId: String) = withContext(ioDispatcher) {
+        snapshot("Eliminar producto: $productId")
         dao.deleteProductGraph(productId)
     }
 
@@ -218,6 +234,7 @@ class CatalogRepository(
         parentId: String? = null
     ): CatalogGroup =
         withContext(ioDispatcher) {
+            snapshot("Editar / crear grupo: $name")
             val clean = name.trim()
             val groups = dao.getAllGroups()
             val id = existingId ?: MarkdownManifestParser.slugify(clean)
@@ -232,10 +249,12 @@ class CatalogRepository(
         }
 
     suspend fun reorderGroups(orderedGroups: List<CatalogGroup>) = withContext(ioDispatcher) {
+        snapshot("Reordenar grupos")
         dao.upsertGroups(orderedGroups.mapIndexed { idx, g -> GroupEntity(g.id, g.name, idx, g.parentId, g.iconName) })
     }
 
     suspend fun deleteGroup(id: String) = withContext(ioDispatcher) {
+        snapshot("Eliminar grupo: $id")
         database.withTransaction {
             dao.promoteChildGroupsToRoot(id)
             dao.deleteGroupById(id)
@@ -244,6 +263,7 @@ class CatalogRepository(
 
     suspend fun addOrUpdateProvider(name: String, note: String = "", existingId: String? = null): CatalogProvider =
         withContext(ioDispatcher) {
+            snapshot("Editar / crear proveedor: $name")
             val clean = name.trim()
             val providers = dao.getAllProviders()
             val id = existingId ?: MarkdownManifestParser.slugify(clean)
@@ -255,10 +275,12 @@ class CatalogRepository(
         }
 
     suspend fun deleteProvider(id: String) = withContext(ioDispatcher) {
+        snapshot("Eliminar proveedor: $id")
         dao.deleteProviderById(id)
     }
 
     suspend fun reorderProducts(orderedProductIds: List<String>) = withContext(ioDispatcher) {
+        snapshot("Reordenar productos")
         database.withTransaction {
             orderedProductIds.forEachIndexed { idx, id ->
                 dao.updateProductSortOrder(id, idx)
@@ -354,6 +376,7 @@ class CatalogRepository(
         providers: List<CatalogProvider>,
         mode: ZipImportMode
     ): Pair<Int, Int> = withContext(ioDispatcher) {
+        snapshot("Importar / sincronizar / restaurar catálogo")
         database.withTransaction {
             val existingIds = if (mode == ZipImportMode.MERGE) {
                 dao.getAllProductIds().toSet()

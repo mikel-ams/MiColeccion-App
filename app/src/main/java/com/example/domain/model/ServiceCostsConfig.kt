@@ -174,7 +174,8 @@ object ServiceProductMatcher {
         val query = normalizeServiceKey(serviceName)
         if (query.length < 2 || eligible.isEmpty()) return null
 
-        eligible.firstOrNull { it.normalizedName == query }?.let { return it }
+        val exact = eligible.filter { CatalogMonthlyProfit.serviceKey(it.product.name) == CatalogMonthlyProfit.serviceKey(serviceName) }
+        if (exact.isNotEmpty()) return exact.singleOrNull()
 
         return eligible
             .filter { item ->
@@ -199,7 +200,7 @@ object ServiceProductMatcher {
         val key = normalizeServiceKey(serviceName)
         if (key.isEmpty() || eligible.isEmpty()) return null
 
-        val manual = links.firstOrNull { it.normalizedKey == key }
+        val manual = links.firstOrNull { CatalogMonthlyProfit.serviceKey(it.serviceName) == CatalogMonthlyProfit.serviceKey(serviceName) }
         if (manual != null) {
             val found = eligible.firstOrNull { it.product.id == manual.productId }
             if (found != null) {

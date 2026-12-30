@@ -117,6 +117,7 @@ object MarkdownManifestParser {
         }
 
         // 3. Parse ALL markdown files (ignoring papelera/trash!)
+        val seenMarkdownIds = mutableSetOf<String>()
         val byIdIndex = products.mapIndexed { idx, p -> p.id to idx }.toMap().toMutableMap()
         markdownFiles.entries
             .filterNot { (path, _) -> isTrashPath(path) }
@@ -132,6 +133,7 @@ object MarkdownManifestParser {
                         knownImagePaths = knownImagePaths
                     )
                     if (product != null) {
+                        require(seenMarkdownIds.add(product.id)) { "ID duplicado: ${product.id}" }
                         val existingIdx = byIdIndex[product.id]
                         if (existingIdx != null) {
                             products[existingIdx] = product
@@ -184,6 +186,7 @@ object MarkdownManifestParser {
         val trimmedFront = frontmatterText.trim()
         if (trimmedFront.startsWith("{")) {
             val obj = JSONObject(trimmedFront)
+            obj.put("_androidSourceFile", fileName)
             return parseProductJsonObject(
                 obj = obj,
                 fallbackOrder = fallbackOrder,
@@ -331,6 +334,13 @@ object MarkdownManifestParser {
             }
         }
 
+        if (!obj.has("offers") && !obj.has("providerPrices")) {
+            val price = parseJsonPositiveDouble(obj.opt("price"))
+            if (price != null) providerIds.forEach { pid ->
+                providerPrices.add(ProviderPrice(pid, providersMap[pid]?.name ?: pid, price, obj.optString("cost"), obj.optString("commission")))
+            }
+        }
+
         // Plans / Variants (`planMode` + `plans` or legacy `options`)
         val rawPlanMode = obj.optString("planMode")
             .ifBlank { obj.optString("modality") }
@@ -345,7 +355,7 @@ object MarkdownManifestParser {
                 val oName = o.optString("name", o.optString("nombre", "")).trim()
                 if (oName.isBlank()) continue
                 val oPrice = parseJsonPositiveDouble(o.opt("price")) ?: parseJsonPositiveDouble(o.opt("precio")) ?: 0.0
-                if (oPrice <= 0.0) continue
+                // Keep unpriced and unavailable options for round-trip fidelity.
 
                 // Legacy rule: promote provider attached to variant up to product general providers
                 val legacyOptProv = o.optString("provider", o.optString("proveedor", "")).trim()
@@ -402,6 +412,7 @@ object MarkdownManifestParser {
 
         // Availability (`inStock` boolean OR `availability` string)
         val availability = when {
+            options.isNotEmpty() && options.all { it.stock == 0 } -> AvailabilityStatus.OUT_OF_STOCK
             obj.has("availability") && obj.optString("availability").isNotBlank() ->
                 AvailabilityStatus.fromCode(obj.optString("availability"))
             obj.has("inStock") && !obj.isNull("inStock") -> {
@@ -435,6 +446,7 @@ object MarkdownManifestParser {
                         id = "${id}_img_$i",
                         productId = id,
                         relativePath = resolved,
+                        linkedOptionId = (raw as? JSONObject)?.optString("linkedOptionId")?.takeIf { it.isNotBlank() },
                         sortOrder = i
                     )
                 )
@@ -464,7 +476,7 @@ object MarkdownManifestParser {
 
         val primaryPrice = parseJsonPositiveDouble(obj.opt("price"))
             ?: parseJsonPositiveDouble(obj.opt("primaryPrice"))
-            ?: providerPrices.firstOrNull { it.price > 0.0 }?.price
+            ?: providerPrices.filter { it.price > 0.0 }.maxOfOrNull { it.price }
 
         val description = bodyDescription.ifBlank { obj.optString("description", "").trim() }
 
@@ -482,6 +494,11 @@ object MarkdownManifestParser {
             "createdAt", "updated", "updatedAt", "sortOrder", "revision"
         )
         val extraMeta = JSONObject()
+        extraMeta.put("_androidOriginalRevision", obj.optString("revision"))
+        extraMeta.put("_androidOriginalUpdated", updatedAt)
+        extraMeta.put("_androidColors", JSONObject(parsedColorIds.associateWith { colorsMap[it]?.name ?: it }))
+        extraMeta.put("_androidOriginalImages", obj.optJSONArray("images") ?: JSONArray())
+        extraMeta.put("_androidOriginalPlans", rawPlansArr ?: JSONArray())
         val keysIt = obj.keys()
         while (keysIt.hasNext()) {
             val k = keysIt.next()
@@ -725,12 +742,17 @@ object MarkdownManifestParser {
                     val it = extra.keys()
                     while (it.hasNext()) {
                         val k = it.next()
-                        put(k, extra.opt(k))
+                        if (!k.startsWith("_android")) put(k, extra.opt(k))
                     }
                 }
             }
             put("id", product.id)
-            put("revision", product.revision)
+            val source = runCatching { JSONObject(product.legacyMetaJson) }.getOrDefault(JSONObject())
+            val originalRevision = source.optString("_androidOriginalRevision")
+            val revision = if (originalRevision.matches(Regex("[0-9a-fA-F]{32}")) &&
+                source.optLong("_androidOriginalUpdated", -1) == product.updatedAt) originalRevision
+            else UUID.nameUUIDFromBytes("${product.id}:${product.updatedAt}:${product.revision}".toByteArray()).toString().replace("-", "")
+            put("revision", revision)
             put("condition", product.condition.code)
             put("inStock", product.availability != AvailabilityStatus.OUT_OF_STOCK)
             put("availability", product.availability.code)
@@ -748,7 +770,8 @@ object MarkdownManifestParser {
             product.detectedColorHex?.let { put("detectedColorHex", it) }
             product.detectedColorName?.let { put("detectedColorName", it) }
             product.groupId?.let { put("group", it) }
-            product.providerIds.firstOrNull()?.let { put("provider", it) }
+            put("provider", product.providerIds.firstOrNull() ?: JSONObject.NULL)
+            put("providerIds", JSONArray(product.providerIds))
             val offersArr = JSONArray()
             product.providerPrices.forEach { pp ->
                 offersArr.put(JSONObject().apply {
@@ -759,6 +782,9 @@ object MarkdownManifestParser {
                     put("cost", pp.costText)
                     put("commission", pp.commissionText)
                 })
+            }
+            product.providerIds.filter { id -> product.providerPrices.none { it.providerId == id } }.forEach { id ->
+                offersArr.put(JSONObject().put("provider", id).put("price", "").put("cost", "").put("commission", ""))
             }
             put("offers", offersArr)
             put(
@@ -771,25 +797,32 @@ object MarkdownManifestParser {
             )
             val plansArr = JSONArray()
             product.options.forEach { opt ->
-                plansArr.put(JSONObject().apply {
+                val original = source.optJSONArray("_androidOriginalPlans")
+                val previous = (0 until (original?.length() ?: 0)).mapNotNull { original?.optJSONObject(it) }
+                    .firstOrNull { it.optString("id") == opt.id || it.optString("name") == opt.name }
+                plansArr.put(JSONObject(previous?.toString() ?: "{}").apply {
                     put("id", opt.id)
                     put("name", opt.name)
-                    put("price", formatNumberString(opt.price))
+                    put("price", if (opt.price > 0.0) formatNumberString(opt.price) else "")
                     put("cost", opt.costText)
                     put("commission", opt.commissionText)
-                    opt.legacyProviderId?.let { put("provider", it) }
+                    put("provider", opt.legacyProviderId ?: JSONObject.NULL)
                     put("description", opt.features.joinToString(" • "))
                     put("tags", JSONArray(opt.features))
                     put("inStock", opt.stock != 0)
-                    opt.stock?.let { put("stock", it) }
+                    if (opt.stock != null) put("stock", opt.stock) else remove("stock")
                 })
             }
             put("plans", plansArr)
             val imgsArr = JSONArray()
             product.images.forEach { img ->
-                imgsArr.put(JSONObject().apply {
+                val original = source.optJSONArray("_androidOriginalImages")
+                val existing = (0 until (original?.length() ?: 0)).mapNotNull { original?.optJSONObject(it) }
+                    .firstOrNull { it.optString("src").substringAfterLast('/') == img.relativePath.substringAfterLast('/') }
+                imgsArr.put(JSONObject(existing?.toString() ?: "{}").apply {
                     put("src", "datos/imagenes/${img.relativePath.substringAfterLast('/')}")
-                    put("name", img.relativePath.substringAfterLast('/'))
+                    if (!has("name")) put("name", img.relativePath.substringAfterLast('/'))
+                    img.linkedOptionId?.let { put("linkedOptionId", it) }
                 })
             }
             put("images", imgsArr)
@@ -830,6 +863,7 @@ object MarkdownManifestParser {
                 put("id", p.id)
                 put("name", p.name)
                 put("note", p.contactNote)
+                put("contact", p.contactNote)
                 put("icon", p.iconName.ifBlank { "Store" })
                 p.accentHex?.let { put("color", it) }
                 put("sortOrder", p.sortOrder)
@@ -894,7 +928,7 @@ object MarkdownManifestParser {
     ): String {
         val root = JSONObject()
         root.put("archivos", JSONArray(listOf("grupos.json", "proveedores.json", "colores.json", "etiquetas.json", "orden-productos.json", "ajustes.json")))
-        root.put("productos", JSONArray(products.map { "${slugify(it.name)}-${it.id.take(8)}.md" }))
+        root.put("productos", JSONArray(products.map(::productFileName)))
         root.put("imagenes", JSONArray(products.flatMap { it.images }.map { it.relativePath.substringAfterLast('/') }.distinct()))
         root.put("papelera", JSONArray())
         root.put("version", "1.13.3")
@@ -902,9 +936,15 @@ object MarkdownManifestParser {
         return root.toString(2)
     }
 
+    fun productFileName(product: Product): String {
+        val name = runCatching { JSONObject(product.legacyMetaJson).optString("_androidSourceFile") }.getOrDefault("")
+        return name.takeIf { it.endsWith(".md", true) && '/' !in it && '\\' !in it }
+            ?: "${slugify(product.name)}-${product.id.take(8)}.md"
+    }
+
     fun isTrashPath(path: String): Boolean {
         val lower = path.replace('\\', '/').lowercase(Locale.ROOT)
-        return lower.contains("/papelera/") || lower.startsWith("papelera/")
+        return lower.split('/').any { it == "papelera" || it == "historial" || it == "logs" }
     }
 
     private fun extractFrontmatter(content: String): Pair<String, String> {

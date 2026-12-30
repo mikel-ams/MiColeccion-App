@@ -1,0 +1,2128 @@
+diff --git a/app/src/main/java/com/example/data/AppContainer.kt b/app/src/main/java/com/example/data/AppContainer.kt
+index 28c277a..02e6c68 100644
+--- a/app/src/main/java/com/example/data/AppContainer.kt
++++ b/app/src/main/java/com/example/data/AppContainer.kt
+@@ -20,8 +20,9 @@ class AppContainer(context: Context) {
+     val database: AppDatabase by lazy { AppDatabase.create(appContext) }
+     val preferencesRepository: PreferencesRepository by lazy { PreferencesRepository(appContext) }
+     val mediaStorageManager: MediaStorageManager by lazy { MediaStorageManager(appContext) }
++    val workspaceHistory by lazy { com.example.data.local.WorkspaceHistory(appContext, preferencesRepository) }
+     val catalogRepository: CatalogRepository by lazy {
+-        CatalogRepository(database, database.catalogDao())
++        CatalogRepository(database, database.catalogDao(), history = workspaceHistory)
+     }
+     val zipCatalogService: ZipCatalogService by lazy {
+         ZipCatalogService(appContext, catalogRepository, mediaStorageManager)
+diff --git a/app/src/main/java/com/example/data/local/FolderWorkspaceService.kt b/app/src/main/java/com/example/data/local/FolderWorkspaceService.kt
+index a157c8a..d5e39ea 100644
+--- a/app/src/main/java/com/example/data/local/FolderWorkspaceService.kt
++++ b/app/src/main/java/com/example/data/local/FolderWorkspaceService.kt
+@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineDispatcher
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.withContext
+ import java.util.Locale
+ 
+@@ -78,6 +79,7 @@ class FolderWorkspaceService(
+             val productosDir = activeChildren.firstOrNull { it.isDirectory && it.displayName.equals("productos", ignoreCase = true) }
+             val imagenesDir = activeChildren.firstOrNull { it.isDirectory && it.displayName.equals("imagenes", ignoreCase = true) }
+ 
++            require(configDir != null || productosDir != null || activeChildren.any { it.displayName.endsWith(".md", true) }) { "La carpeta no contiene una base Mi Colección reconocible." }
+             var manifestJson: String? = null
+             var gruposJson: String? = null
+             var proveedoresJson: String? = null
+@@ -85,10 +87,12 @@ class FolderWorkspaceService(
+             var etiquetasJson: String? = null
+             var ordenProductosJson: String? = null
+             var ajustesJson: String? = null
++            var serviceCostsJson: String? = null
+             val markdownFiles = linkedMapOf<String, String>()
+             val savedImageByBase = mutableMapOf<String, String>()
+             val warnings = mutableListOf<String>()
+             var importedImages = 0
++            val configHashes = mutableMapOf<String, String>()
+ 
+             if (configDir != null) {
+                 onProgress(0.12f, "Leyendo configuración (grupos, proveedores, colores)…")
+@@ -96,14 +100,18 @@ class FolderWorkspaceService(
+                     currentCoroutineContext().ensureActive()
+                     if (entry.isDirectory) return@forEach
+                     val lower = entry.displayName.lowercase(Locale.ROOT)
++                    val configText = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
++                        ?: error("No se pudo leer configuración: ${entry.displayName}")
++                    configHashes[entry.displayName] = digest(configText)
+                     when (lower) {
+-                        "manifest.json" -> manifestJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+-                        "grupos.json" -> gruposJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+-                        "proveedores.json" -> proveedoresJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+-                        "colores.json" -> coloresJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+-                        "etiquetas.json" -> etiquetasJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+-                        "orden-productos.json" -> ordenProductosJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
+-                        "ajustes.json" -> ajustesJson = readTextDocument(treeUri, entry.documentId, entry.displayName, warnings)
++                        "manifest.json" -> manifestJson = configText
++                        "grupos.json" -> gruposJson = configText
++                        "proveedores.json" -> proveedoresJson = configText
++                        "colores.json" -> coloresJson = configText
++                        "etiquetas.json" -> etiquetasJson = configText
++                        "orden-productos.json" -> ordenProductosJson = configText
++                        "service_costs.json" -> serviceCostsJson = configText
++                        "ajustes.json" -> ajustesJson = configText
+                     }
+                 }
+             }
+@@ -176,13 +184,18 @@ class FolderWorkspaceService(
+                 ajustesJson = ajustesJson
+             )
+             warnings.addAll(bundle.warnings)
++            require(markdownFiles.size == mdEntries.size && bundle.products.size >= markdownFiles.size &&
++                bundle.warnings.none { it.startsWith("No se pudo interpretar") }) {
++                "Hay fichas ilegibles o duplicadas. No se modificó el catálogo."
++            }
+ 
+             val remappedProducts = bundle.products.map { prod ->
+-                val mappedImages = prod.images.mapIndexedNotNull { idx, img ->
++                val mappedImages = prod.images.mapIndexed { idx, img ->
+                     val baseKey = img.relativePath.substringAfterLast('/').lowercase(Locale.ROOT)
+                     val resolved = savedImageByBase[baseKey] ?: img.relativePath.substringAfterLast('/')
+                     val localFile = mediaStorage.resolveSafeMediaFile(resolved)
+-                    if (localFile != null && localFile.exists()) {
++                    if (localFile == null || !localFile.exists()) warnings.add("Imagen ausente: $resolved")
++                    run {
+                         ProductImage(
+                             id = img.id.ifBlank { "${prod.id}_img_$idx" },
+                             productId = prod.id,
+@@ -190,11 +203,15 @@ class FolderWorkspaceService(
+                             linkedOptionId = img.linkedOptionId,
+                             sortOrder = idx
+                         )
+-                    } else null
++                    }
+                 }
+                 prod.copy(images = mappedImages)
+             }
+ 
++            serviceCostsJson?.let { org.json.JSONObject(it) }
++            require(bundle.warnings.none { it.startsWith("No se pudo leer") || it.startsWith("manifest.json no pudo") }) {
++                "Configuración inválida. No se modificó el catálogo."
++            }
+             currentCoroutineContext().ensureActive()
+             onProgress(0.92f, "Actualizando base de datos local…")
+             val (added, updated) = repository.importBundleTransactionally(
+@@ -204,7 +221,22 @@ class FolderWorkspaceService(
+                 mode = mode
+             )
+             dbCommitted = true
++            com.example.data.local.SourceCatalogConfig(context).save(
++                "colores.json" to coloresJson, "etiquetas.json" to etiquetasJson,
++                "orden-productos.json" to ordenProductosJson, "ajustes.json" to ajustesJson
++            )
++            context.getSharedPreferences("folder_baseline", 0).edit()
++                .putStringSet(treeUri.toString(), remappedProducts.mapTo(mutableSetOf()) { it.id })
++                .putString(treeUri.toString() + ":hashes", org.json.JSONObject(markdownFiles.mapKeys { it.key.substringAfterLast('/') }.mapValues {
++                    java.security.MessageDigest.getInstance("SHA-256").digest(it.value.toByteArray(Charsets.UTF_8)).joinToString("") { byte -> "%02x".format(byte) }
++                }).toString()).putString(treeUri.toString() + ":config", org.json.JSONObject(configHashes).toString()).commit()
+ 
++            serviceCostsJson?.let { raw ->
++                org.json.JSONObject(raw) // reject malformed data
++                val config = com.example.domain.model.ServiceCostCodec.decodeSnapshot(raw)
++                PreferencesRepository(context).saveServiceCostsJson(com.example.domain.model.ServiceCostCodec.encode(config.costs, config.links))
++                com.example.domain.model.ServiceCostCodec.writeToAppFolder(context, config.costs, config.links)
++            }
+             onProgress(1f, "Carpeta sincronizada correctamente.")
+             ZipImportReport(
+                 importedProducts = added,
+@@ -257,26 +289,109 @@ class FolderWorkspaceService(
+             val groups = repository.getAllGroupsSnapshot()
+             val providers = repository.getAllProvidersSnapshot()
+ 
++            val existingProducts = listChildren(treeUri, productosDocId).filter { !it.isDirectory && it.displayName.endsWith(".md", true) }
++            val sourceHashes = mutableMapOf<String, String>()
++            fun hash(text: String) = java.security.MessageDigest.getInstance("SHA-256")
++                .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
++            val existingById = existingProducts.associateBy { entry ->
++                val raw = readTextDocument(treeUri, entry.documentId, entry.displayName, mutableListOf())
++                    ?: error("No se pudo leer ${entry.displayName}")
++                sourceHashes[entry.displayName] = hash(raw)
++                MarkdownManifestParser.parseMarkdownProduct(entry.displayName, raw)?.id
++                    ?: error("Ficha inválida: ${entry.displayName}")
++            }
++            require(existingById.size == existingProducts.size) { "Hay IDs duplicados en la carpeta" }
++            val baseline = context.getSharedPreferences("folder_baseline", 0)
++            val storedHashes = baseline.getString(treeUri.toString() + ":hashes", null)?.let { org.json.JSONObject(it) }
++            if (storedHashes != null) {
++                require(sourceHashes.all { (name, value) -> storedHashes.optString(name) == value } &&
++                    storedHashes.length() == sourceHashes.size) { "La carpeta fue modificada externamente. Sincroniza antes de exportar." }
++            } else require(existingProducts.isEmpty()) { "Sincroniza esta carpeta antes de exportar para evitar sobrescribir fichas externas." }
++            val configBaseline = baseline.getString(treeUri.toString() + ":config", null)?.let { org.json.JSONObject(it) }
++            if (configBaseline != null) {
++                val currentConfigs = listChildren(treeUri, configDocId).filterNot { it.isDirectory }
++                require(configBaseline.length() == currentConfigs.size && currentConfigs.all {
++                    val raw = readTextDocument(treeUri, it.documentId, it.displayName, mutableListOf())
++                        ?: error("Configuración ilegible: ${it.displayName}")
++                    configBaseline.optString(it.displayName) == digest(raw)
++                }) { "La configuración de la carpeta cambió externamente. Sincroniza antes de exportar." }
++            }
++            val localIds = products.mapTo(mutableSetOf()) { it.id }
++            val outside = existingById.keys.filterNot { it in localIds }
++            // Unmatched files can be from a newer external database; never erase them without a known baseline.
++            val priorIds = context.getSharedPreferences("folder_baseline", 0).getStringSet(treeUri.toString(), emptySet()).orEmpty()
++            require(outside.all { it in priorIds }) { "La carpeta contiene productos no sincronizados. Sincroniza antes de guardar." }
++            val actualProducts = products.map { product ->
++                val existing = existingById[product.id]
++                if (existing == null) product else {
++                    val meta = org.json.JSONObject(product.legacyMetaJson.ifBlank { "{}" })
++                    meta.put("_androidSourceFile", existing.displayName)
++                    product.copy(legacyMetaJson = meta.toString())
++                }
++            }
++            val names = actualProducts.map(MarkdownManifestParser::productFileName)
++            require(actualProducts.none { product ->
++                existingProducts.any { it.displayName.equals(MarkdownManifestParser.productFileName(product), true) &&
++                    it.documentId != existingById[product.id]?.documentId }
++            }) { "Nombre de ficha ocupado por otro identificador" }
++            require(names.distinctBy { it.lowercase(Locale.ROOT) }.size == names.size) { "Nombres de fichas duplicados" }
++            val history = ensureChildDir(treeUri, datosDocId, "historial")
++            val snapshotDir = ensureChildDir(treeUri, history, "exportacion-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}")
++            val backupConfig = ensureChildDir(treeUri, snapshotDir, "config")
++            val backupProducts = ensureChildDir(treeUri, snapshotDir, "productos")
++            fun copyFiles(from: String, to: String) {
++                listChildren(treeUri, from).filterNot { it.isDirectory }.forEach { entry ->
++                    val src = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.documentId)
++                    val bytes = context.contentResolver.openInputStream(src)?.use { it.readBytes() }
++                        ?: error("No se pudo respaldar ${entry.displayName}")
++                    writeOrReplaceFile(treeUri, to, entry.displayName, entry.mimeType, bytes)
++                }
++            }
++            copyFiles(configDocId, backupConfig)
++            copyFiles(productosDocId, backupProducts)
++            val serviceConfig = PreferencesRepository(context).preferencesFlow.first().serviceCostsJson
++            if (serviceConfig.isNotBlank()) {
++                writeOrReplaceFile(treeUri, configDocId, "service_costs.json", "application/json", serviceConfig.toByteArray(Charsets.UTF_8))
++            }
++            val configs = listChildren(treeUri, configDocId).associateBy { it.displayName }
++            fun previous(name: String): String? = configs[name]?.let {
++                readTextDocument(treeUri, it.documentId, name, mutableListOf()) ?: error("Configuración ilegible: $name")
++            }
++            fun mergeArray(name: String, generated: String): String {
++                val old = (previous(name) ?: SourceCatalogConfig(context).read(name))?.let { org.json.JSONArray(it) } ?: org.json.JSONArray()
++                val fresh = org.json.JSONArray(generated)
++                val known = (0 until old.length()).map { old.get(it) }.toMutableList()
++                for (i in 0 until fresh.length()) {
++                    val value = fresh.get(i)
++                    val id = (value as? org.json.JSONObject)?.optString("id")
++                    val idx = known.indexOfFirst { item -> if (id != null) (item as? org.json.JSONObject)?.optString("id") == id else item == value }
++                    if (idx < 0) known.add(value)
++                }
++                return org.json.JSONArray(known).toString(2)
++            }
+             onProgress(0.20f, "Guardando configuración…")
+-            writeOrReplaceFile(treeUri, configDocId, "manifest.json", "application/json", MarkdownManifestParser.toManifestJson(products, groups, providers).toByteArray(Charsets.UTF_8))
+             writeOrReplaceFile(treeUri, configDocId, "grupos.json", "application/json", MarkdownManifestParser.toGroupsJson(groups).toByteArray(Charsets.UTF_8))
+             writeOrReplaceFile(treeUri, configDocId, "proveedores.json", "application/json", MarkdownManifestParser.toProvidersJson(providers).toByteArray(Charsets.UTF_8))
+-            writeOrReplaceFile(treeUri, configDocId, "colores.json", "application/json", MarkdownManifestParser.toColorsJson(products).toByteArray(Charsets.UTF_8))
+-            writeOrReplaceFile(treeUri, configDocId, "etiquetas.json", "application/json", MarkdownManifestParser.toTagsJson(products).toByteArray(Charsets.UTF_8))
+-            writeOrReplaceFile(treeUri, configDocId, "orden-productos.json", "application/json", MarkdownManifestParser.toProductOrderJson(products).toByteArray(Charsets.UTF_8))
+-            writeOrReplaceFile(treeUri, configDocId, "ajustes.json", "application/json", MarkdownManifestParser.toSettingsJson().toByteArray(Charsets.UTF_8))
++            writeOrReplaceFile(treeUri, configDocId, "colores.json", "application/json", mergeArray("colores.json", MarkdownManifestParser.toColorsJson(products)).toByteArray(Charsets.UTF_8))
++            writeOrReplaceFile(treeUri, configDocId, "etiquetas.json", "application/json", mergeArray("etiquetas.json", MarkdownManifestParser.toTagsJson(products)).toByteArray(Charsets.UTF_8))
++            writeOrReplaceFile(treeUri, configDocId, "orden-productos.json", "application/json", ((previous("orden-productos.json") ?: SourceCatalogConfig(context).read("orden-productos.json"))?.let { raw ->
++                val root = if (raw.trimStart().startsWith("[")) org.json.JSONObject() else org.json.JSONObject(raw)
++                val custom = root.optJSONObject("custom") ?: org.json.JSONObject().also { root.put("custom", it) }
++                custom.put("all", org.json.JSONObject(MarkdownManifestParser.toProductOrderJson(products)).getJSONObject("custom").getJSONArray("all"))
++                root.toString(2)
++            } ?: MarkdownManifestParser.toProductOrderJson(products)).toByteArray(Charsets.UTF_8))
++            writeOrReplaceFile(treeUri, configDocId, "ajustes.json", "application/json", (previous("ajustes.json") ?: SourceCatalogConfig(context).read("ajustes.json") ?: MarkdownManifestParser.toSettingsJson()).toByteArray(Charsets.UTF_8))
+ 
+-            val existingProducts = listChildren(treeUri, productosDocId).associateBy { it.displayName }
+-            products.forEachIndexed { idx, prod ->
++            actualProducts.forEachIndexed { idx, prod ->
+                 currentCoroutineContext().ensureActive()
+-                val name = "${MarkdownManifestParser.slugify(prod.name)}-${prod.id.take(8)}.md"
++                val name = MarkdownManifestParser.productFileName(prod)
+                 writeOrReplaceFile(
+                     treeUri = treeUri,
+                     parentDocId = productosDocId,
+                     fileName = name,
+                     mimeType = "text/markdown",
+                     bytes = MarkdownManifestParser.toMarkdown(prod).toByteArray(Charsets.UTF_8),
+-                    existingDocId = existingProducts[name]?.documentId
++                    existingDocId = existingById[prod.id]?.documentId
+                 )
+                 if (products.isNotEmpty() && (idx % 10 == 0 || idx == products.lastIndex)) {
+                     onProgress(0.25f + 0.40f * ((idx + 1f) / products.size), "Guardando ficha ${idx + 1}/${products.size}…")
+@@ -303,6 +418,28 @@ class FolderWorkspaceService(
+                 }
+             }
+ 
++            if (outside.isNotEmpty()) {
++                val trash = ensureChildDir(treeUri, datosDocId, "papelera")
++                for (id in outside) {
++                    val entry = existingById.getValue(id)
++                    val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.documentId)
++                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("No se pudo respaldar ${entry.displayName}")
++                    writeOrReplaceFile(treeUri, trash, "${System.currentTimeMillis()}-${entry.displayName}", entry.mimeType, bytes)
++                    check(DocumentsContract.deleteDocument(context.contentResolver, uri)) { "No se pudo trasladar ${entry.displayName} a papelera" }
++                }
++            }
++            val trashEntries = listChildren(treeUri, datosDocId).firstOrNull { it.isDirectory && it.displayName.equals("papelera", true) }
++                ?.let { listChildren(treeUri, it.documentId).filterNot { entry -> entry.isDirectory }.map { entry -> entry.displayName } }.orEmpty()
++            val manifest = org.json.JSONObject(MarkdownManifestParser.toManifestJson(actualProducts, groups, providers))
++                .put("papelera", org.json.JSONArray(trashEntries))
++            writeOrReplaceFile(treeUri, configDocId, "manifest.json", "application/json", manifest.toString(2).toByteArray(Charsets.UTF_8))
++            context.getSharedPreferences("folder_baseline", 0).edit().putStringSet(treeUri.toString(), localIds)
++                .putString(treeUri.toString() + ":hashes", org.json.JSONObject(actualProducts.associate {
++                    MarkdownManifestParser.productFileName(it) to hash(MarkdownManifestParser.toMarkdown(it))
++                }).toString()).putString(treeUri.toString() + ":config", org.json.JSONObject(
++                    listChildren(treeUri, configDocId).filterNot { it.isDirectory }.associate {
++                        it.displayName to digest(readTextDocument(treeUri, it.documentId, it.displayName, mutableListOf()) ?: error("Configuración ilegible"))
++                    }).toString()).commit()
+             onProgress(1f, "Carpeta actualizada con éxito.")
+             products.size
+         } catch (e: CancellationException) {
+@@ -310,6 +447,10 @@ class FolderWorkspaceService(
+         }
+     }
+ 
++    private fun digest(text: String): String =
++        java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
++            .joinToString("") { "%02x".format(it) }
++
+     private fun listChildren(treeUri: Uri, parentDocId: String): List<DocEntry> {
+         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+         val projection = arrayOf(
+@@ -318,7 +459,8 @@ class FolderWorkspaceService(
+             DocumentsContract.Document.COLUMN_MIME_TYPE
+         )
+         val result = mutableListOf<DocEntry>()
+-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
++        (context.contentResolver.query(childrenUri, projection, null, null, null)
++            ?: throw IllegalStateException("No se pudo listar la carpeta")).use { cursor ->
+             while (cursor.moveToNext()) {
+                 val id = cursor.getString(0) ?: continue
+                 val name = cursor.getString(1) ?: continue
+@@ -390,10 +532,11 @@ class FolderWorkspaceService(
+         } else {
+             val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+             DocumentsContract.createDocument(context.contentResolver, parentUri, mimeType, fileName)
+-        } ?: return
+-
+-        context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+-            out.write(bytes)
+-        }
++        } ?: throw IllegalStateException("No se pudo crear $fileName")
++        val out = context.contentResolver.openOutputStream(uri, "wt")
++            ?: throw IllegalStateException("No se pudo escribir $fileName")
++        out.use { it.write(bytes) }
++        val verified = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
++        check(verified != null && verified.contentEquals(bytes)) { "No se pudo verificar $fileName" }
+     }
+ }
+diff --git a/app/src/main/java/com/example/data/local/PreferencesRepository.kt b/app/src/main/java/com/example/data/local/PreferencesRepository.kt
+index a8deb75..e29df5e 100644
+--- a/app/src/main/java/com/example/data/local/PreferencesRepository.kt
++++ b/app/src/main/java/com/example/data/local/PreferencesRepository.kt
+@@ -330,6 +330,8 @@ class PreferencesRepository(private val context: Context) {
+             val ppObj = JSONObject()
+             draft.providerPriceTexts.forEach { (k, v) -> ppObj.put(k, v) }
+             put("providerPriceTexts", ppObj)
++            draft.providerCostTexts?.let { put("providerCostTexts", JSONObject(it)) }
++            draft.providerCommissionTexts?.let { put("providerCommissionTexts", JSONObject(it)) }
+             val optArr = JSONArray()
+             draft.options.forEach { opt ->
+                 optArr.put(JSONObject().apply {
+@@ -341,6 +343,9 @@ class PreferencesRepository(private val context: Context) {
+                     put("features", JSONArray(opt.features))
+                     put("sortOrder", opt.sortOrder)
+                     put("isPlan", opt.isPlan)
++                    put("costText", opt.costText)
++                    put("commissionText", opt.commissionText)
++                    opt.legacyProviderId?.let { put("legacyProviderId", it) }
+                 })
+             }
+             put("options", optArr)
+@@ -380,7 +385,10 @@ class PreferencesRepository(private val context: Context) {
+                         stock = if (o.has("stock") && !o.isNull("stock")) o.optInt("stock") else null,
+                         features = feats,
+                         sortOrder = o.optInt("sortOrder", i),
+-                        isPlan = o.optBoolean("isPlan", false)
++                        isPlan = o.optBoolean("isPlan", false),
++                        costText = o.optString("costText"),
++                        commissionText = o.optString("commissionText"),
++                        legacyProviderId = o.optString("legacyProviderId").takeIf { it.isNotBlank() }
+                     )
+                 )
+             }
+@@ -397,6 +405,8 @@ class PreferencesRepository(private val context: Context) {
+             groupId = obj.optString("groupId").takeIf { it.isNotBlank() },
+             selectedProviderIds = parseStringList(obj.optJSONArray("selectedProviderIds")?.toString()),
+             providerPriceTexts = ppMap,
++            providerCostTexts = obj.optJSONObject("providerCostTexts")?.let { map -> map.keys().asSequence().associateWith { map.optString(it) } },
++            providerCommissionTexts = obj.optJSONObject("providerCommissionTexts")?.let { map -> map.keys().asSequence().associateWith { map.optString(it) } },
+             options = opts,
+             tags = parseStringList(obj.optJSONArray("tags")?.toString()),
+             imagePaths = parseStringList(obj.optJSONArray("imagePaths")?.toString()),
+diff --git a/app/src/main/java/com/example/data/local/SourceCatalogConfig.kt b/app/src/main/java/com/example/data/local/SourceCatalogConfig.kt
+new file mode 100644
+index 0000000..bfd1ea9
+--- /dev/null
++++ b/app/src/main/java/com/example/data/local/SourceCatalogConfig.kt
+@@ -0,0 +1,40 @@
++package com.example.data.local
++
++import android.content.Context
++import android.util.AtomicFile
++import org.json.JSONArray
++import org.json.JSONObject
++
++internal class SourceCatalogConfig(context: Context) {
++    private val file = AtomicFile(java.io.File(context.filesDir, "source_catalog_config.json"))
++    fun save(vararg values: Pair<String, String?>) {
++        val root = JSONObject()
++        values.forEach { (key, value) -> if (value != null) root.put(key, value) }
++        val out = file.startWrite()
++        try { out.write(root.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(out) }
++        catch (e: Exception) { file.failWrite(out); throw e }
++    }
++
++    fun read(name: String): String? = if (!file.baseFile.exists()) null else
++        JSONObject(file.readFully().toString(Charsets.UTF_8)).optString(name).takeIf { it.isNotBlank() }
++
++    fun merge(name: String, generated: String): String {
++        val raw = read(name) ?: return generated
++        if (name == "ajustes.json") return raw
++        if (name == "orden-productos.json") {
++            val old = if (raw.trimStart().startsWith("[")) JSONObject() else JSONObject(raw)
++            val custom = old.optJSONObject("custom") ?: JSONObject().also { old.put("custom", it) }
++            custom.put("all", JSONObject(generated).getJSONObject("custom").getJSONArray("all"))
++            return old.toString(2)
++        }
++        val old = JSONArray(raw)
++        val fresh = JSONArray(generated)
++        val merged = (0 until old.length()).map { old.get(it) }.toMutableList()
++        for (i in 0 until fresh.length()) {
++            val value = fresh.get(i)
++            val id = (value as? JSONObject)?.optString("id")
++            if (merged.none { item -> if (id != null) (item as? JSONObject)?.optString("id") == id else item == value }) merged.add(value)
++        }
++        return JSONArray(merged).toString(2)
++    }
++}
+diff --git a/app/src/main/java/com/example/data/local/WorkspaceHistory.kt b/app/src/main/java/com/example/data/local/WorkspaceHistory.kt
+new file mode 100644
+index 0000000..28af479
+--- /dev/null
++++ b/app/src/main/java/com/example/data/local/WorkspaceHistory.kt
+@@ -0,0 +1,75 @@
++package com.example.data.local
++
++import android.content.Context
++import android.net.Uri
++import android.provider.DocumentsContract
++import com.example.domain.logic.MarkdownManifestParser
++import com.example.domain.model.*
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.flow.first
++import org.json.JSONObject
++import java.util.UUID
++
++/** Immutable physical journal. No OAuth tokens or API credentials are stored. */
++class WorkspaceHistory(private val context: Context, private val preferences: PreferencesRepository) {
++    data class Item(val name: String, val uri: Uri)
++    private fun children(tree: Uri, id: String): List<Pair<String, String>> {
++        val result = mutableListOf<Pair<String, String>>()
++        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
++        val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID)
++        (context.contentResolver.query(uri, columns, null, null, null) ?: error("No se pudo leer historial")).use {
++            while (it.moveToNext()) result.add(it.getString(0) to it.getString(1))
++        }
++        return result
++    }
++
++    private suspend fun location(): Pair<Uri, String>? {
++        val uri = preferences.preferencesFlow.first().workspaceFolderUri ?: return null
++        val tree = Uri.parse(uri)
++        val root = DocumentsContract.getTreeDocumentId(tree)
++        val direct = children(tree, root)
++        val data = direct.firstOrNull { it.first.equals("datos", true) }?.second ?: root
++        val existing = children(tree, data).firstOrNull { it.first.equals("historial", true) }?.second
++        val id = existing ?: DocumentsContract.createDocument(context.contentResolver,
++            DocumentsContract.buildDocumentUriUsingTree(tree, data),
++            DocumentsContract.Document.MIME_TYPE_DIR, "historial")?.let { DocumentsContract.getDocumentId(it) }
++            ?: error("No se pudo crear historial en la carpeta vinculada")
++        return tree to id
++    }
++
++    suspend fun append(type: String, payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
++        val (tree, dir) = location() ?: return@withContext false
++        val name = "${System.currentTimeMillis()}-$type-${UUID.randomUUID()}.json"
++        payload.put("type", type).put("timestamp", System.currentTimeMillis())
++        val uri = DocumentsContract.createDocument(context.contentResolver,
++            DocumentsContract.buildDocumentUriUsingTree(tree, dir), "application/json", name)
++            ?: error("No se pudo crear el registro de historial")
++        val bytes = payload.toString(2).toByteArray(Charsets.UTF_8)
++        (context.contentResolver.openOutputStream(uri, "wt") ?: error("No se pudo escribir historial")).use { it.write(bytes) }
++        val verified = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
++        check(verified != null && verified.contentEquals(bytes)) { "No se pudo verificar el historial" }
++        true
++    }
++
++    suspend fun list(): List<Item> = withContext(Dispatchers.IO) {
++        val (tree, dir) = location() ?: return@withContext emptyList()
++        children(tree, dir).filter { it.first.endsWith(".json") }.sortedByDescending { it.first }.map {
++            Item(it.first, DocumentsContract.buildDocumentUriUsingTree(tree, it.second))
++        }
++    }
++
++    suspend fun read(item: Item): JSONObject = withContext(Dispatchers.IO) {
++        JSONObject(context.contentResolver.openInputStream(item.uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
++            ?: error("No se pudo leer el registro"))
++    }
++
++    suspend fun catalogSnapshot(action: String, products: List<Product>, groups: List<CatalogGroup>, providers: List<CatalogProvider>) {
++        val files = JSONObject()
++        products.forEach { product -> files.put("datos/productos/${MarkdownManifestParser.productFileName(product)}", MarkdownManifestParser.toMarkdown(product)) }
++        append("catalogo", JSONObject().put("action", action)
++            .put("products", files).put("groups", MarkdownManifestParser.toGroupsJson(groups))
++            .put("providers", MarkdownManifestParser.toProvidersJson(providers))
++            .put("colors", SourceCatalogConfig(context).merge("colores.json", MarkdownManifestParser.toColorsJson(products))))
++    }
++}
+diff --git a/app/src/main/java/com/example/data/remote/GestionSheetsClient.kt b/app/src/main/java/com/example/data/remote/GestionSheetsClient.kt
+index d5bbd82..5183c44 100644
+--- a/app/src/main/java/com/example/data/remote/GestionSheetsClient.kt
++++ b/app/src/main/java/com/example/data/remote/GestionSheetsClient.kt
+@@ -121,17 +121,18 @@ class GestionSheetsClient(
+                     IllegalArgumentException("Usa una fecha válida DD/MM/YYYY.")
+                 )
+ 
+-            // Verify client identity in column A before writing column D
+-            val currentName = fetchSingleCellValue(accessToken, "A${entry.sheetRowNumber}")
+-                .orEmpty()
+-                .trim()
+-            val expectedName = entry.clientName.trim()
+-            if (expectedName.isNotEmpty() && currentName.isNotEmpty() &&
+-                !currentName.equals(expectedName, ignoreCase = true)
+-            ) {
+-                return@withContext Result.failure(
+-                    IllegalStateException("La fila ${entry.sheetRowNumber} cambió en la hoja. Refresca la lista e inténtalo de nuevo.")
+-                )
++            val current = SubscriptionSheetParser.parseMatrix(fetchValuesMatrix(accessToken, "FORMATTED_VALUE"))
++                .singleOrNull { it.sheetRowNumber == entry.sheetRowNumber }
++            if (current == null || current.kind != entry.kind ||
++                current.clientName.trim() != entry.clientName.trim() ||
++                current.service.trim() != entry.service.trim() ||
++                current.phone.trim() != entry.phone.trim() ||
++                current.accountEmail.trim() != entry.accountEmail.trim() ||
++                SubscriptionDateParser.parseFlexibleDate(current.startDateRaw) != SubscriptionDateParser.parseFlexibleDate(entry.startDateRaw)) {
++                return@withContext Result.failure(IllegalStateException("La fila cambió; actualiza la hoja antes de registrar o revertir el pago."))
++            }
++            if (SubscriptionDateParser.parseFlexibleDate(current.startDateRaw) == SubscriptionDateParser.parseFlexibleDate(newStartDateDdMmYyyy)) {
++                return@withContext Result.failure(IllegalStateException("Esta fecha ya está registrada."))
+             }
+ 
+             putValues(
+diff --git a/app/src/main/java/com/example/data/repository/CatalogRepository.kt b/app/src/main/java/com/example/data/repository/CatalogRepository.kt
+index 3bdbcf5..ab8eb92 100644
+--- a/app/src/main/java/com/example/data/repository/CatalogRepository.kt
++++ b/app/src/main/java/com/example/data/repository/CatalogRepository.kt
+@@ -38,7 +38,8 @@ import java.util.UUID
+ class CatalogRepository(
+     private val database: AppDatabase,
+     private val dao: CatalogDao,
+-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
++    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
++    private val history: com.example.data.local.WorkspaceHistory? = null
+ ) {
+     val groupsFlow: Flow<List<CatalogGroup>> = dao.observeGroups().map { list ->
+         list.map { CatalogGroup(it.id, it.name, it.sortOrder, it.parentId, it.iconName) }
+@@ -131,7 +132,21 @@ class CatalogRepository(
+         runCatching { dao.searchProductIdsFts(matchExpr).toSet() }.getOrDefault(emptySet())
+     }
+ 
++    private suspend fun snapshot(action: String) {
++        history?.catalogSnapshot(action, getAllProductsSnapshot(), getAllGroupsSnapshot(), getAllProvidersSnapshot())
++    }
++
++    suspend fun restoreCatalogSnapshot(raw: org.json.JSONObject) {
++        require(raw.optString("type") == "catalogo") { "Registro no restaurable" }
++        val files = raw.getJSONObject("products")
++        val bundle = MarkdownManifestParser.parseBundle(null, files.keys().asSequence().associateWith { files.getString(it) },
++            gruposJson = raw.getString("groups"), proveedoresJson = raw.getString("providers"), coloresJson = raw.getString("colors"))
++        require(bundle.warnings.isEmpty() && bundle.products.size == files.length()) { "Snapshot inválido" }
++        importBundleTransactionally(bundle.products, bundle.groups, bundle.providers, ZipImportMode.REPLACE)
++    }
++
+     suspend fun saveProduct(product: Product) = withContext(ioDispatcher) {
++        snapshot("Editar / crear producto: ${product.name}")
+         val groupName = product.groupId?.let { gid ->
+             dao.getAllGroups().firstOrNull { it.id == gid }?.name ?: product.groupName.orEmpty()
+         }.orEmpty()
+@@ -209,6 +224,7 @@ class CatalogRepository(
+     }
+ 
+     suspend fun deleteProduct(productId: String) = withContext(ioDispatcher) {
++        snapshot("Eliminar producto: $productId")
+         dao.deleteProductGraph(productId)
+     }
+ 
+@@ -218,6 +234,7 @@ class CatalogRepository(
+         parentId: String? = null
+     ): CatalogGroup =
+         withContext(ioDispatcher) {
++            snapshot("Editar / crear grupo: $name")
+             val clean = name.trim()
+             val groups = dao.getAllGroups()
+             val id = existingId ?: MarkdownManifestParser.slugify(clean)
+@@ -232,10 +249,12 @@ class CatalogRepository(
+         }
+ 
+     suspend fun reorderGroups(orderedGroups: List<CatalogGroup>) = withContext(ioDispatcher) {
++        snapshot("Reordenar grupos")
+         dao.upsertGroups(orderedGroups.mapIndexed { idx, g -> GroupEntity(g.id, g.name, idx, g.parentId, g.iconName) })
+     }
+ 
+     suspend fun deleteGroup(id: String) = withContext(ioDispatcher) {
++        snapshot("Eliminar grupo: $id")
+         database.withTransaction {
+             dao.promoteChildGroupsToRoot(id)
+             dao.deleteGroupById(id)
+@@ -244,6 +263,7 @@ class CatalogRepository(
+ 
+     suspend fun addOrUpdateProvider(name: String, note: String = "", existingId: String? = null): CatalogProvider =
+         withContext(ioDispatcher) {
++            snapshot("Editar / crear proveedor: $name")
+             val clean = name.trim()
+             val providers = dao.getAllProviders()
+             val id = existingId ?: MarkdownManifestParser.slugify(clean)
+@@ -255,10 +275,12 @@ class CatalogRepository(
+         }
+ 
+     suspend fun deleteProvider(id: String) = withContext(ioDispatcher) {
++        snapshot("Eliminar proveedor: $id")
+         dao.deleteProviderById(id)
+     }
+ 
+     suspend fun reorderProducts(orderedProductIds: List<String>) = withContext(ioDispatcher) {
++        snapshot("Reordenar productos")
+         database.withTransaction {
+             orderedProductIds.forEachIndexed { idx, id ->
+                 dao.updateProductSortOrder(id, idx)
+@@ -354,6 +376,7 @@ class CatalogRepository(
+         providers: List<CatalogProvider>,
+         mode: ZipImportMode
+     ): Pair<Int, Int> = withContext(ioDispatcher) {
++        snapshot("Importar / sincronizar / restaurar catálogo")
+         database.withTransaction {
+             val existingIds = if (mode == ZipImportMode.MERGE) {
+                 dao.getAllProductIds().toSet()
+diff --git a/app/src/main/java/com/example/data/zip/ZipCatalogService.kt b/app/src/main/java/com/example/data/zip/ZipCatalogService.kt
+index b021639..d39c940 100644
+--- a/app/src/main/java/com/example/data/zip/ZipCatalogService.kt
++++ b/app/src/main/java/com/example/data/zip/ZipCatalogService.kt
+@@ -292,13 +292,17 @@ class ZipCatalogService(
+                 ajustesJson = ajustesJson
+             )
+             warnings.addAll(bundle.warnings)
++            require(bundle.products.size >= markdownFiles.size && bundle.warnings.none { it.startsWith("No se pudo interpretar") }) {
++                "El ZIP contiene fichas ilegibles o duplicadas. No se modificó el catálogo."
++            }
+ 
+             val remappedProducts = bundle.products.map { prod ->
+-                val mappedImages = prod.images.mapIndexedNotNull { idx, img ->
++                val mappedImages = prod.images.mapIndexed { idx, img ->
+                     val baseKey = img.relativePath.substringAfterLast('/').lowercase(Locale.ROOT)
+                     val resolved = savedImageByBase[baseKey] ?: img.relativePath.substringAfterLast('/')
+                     val localFile = mediaStorage.resolveSafeMediaFile(resolved)
+-                    if (localFile != null && localFile.exists()) {
++                    if (localFile == null || !localFile.exists()) warnings.add("Imagen ausente: $resolved")
++                    run {
+                         ProductImage(
+                             id = img.id.ifBlank { "${prod.id}_img_$idx" },
+                             productId = prod.id,
+@@ -306,7 +310,7 @@ class ZipCatalogService(
+                             linkedOptionId = img.linkedOptionId,
+                             sortOrder = idx
+                         )
+-                    } else null
++                    }
+                 }
+                 prod.copy(images = mappedImages)
+             }
+@@ -320,6 +324,10 @@ class ZipCatalogService(
+                 mode = mode
+             )
+             dbCommitted = true
++            com.example.data.local.SourceCatalogConfig(context).save(
++                "colores.json" to coloresJson, "etiquetas.json" to etiquetasJson,
++                "orden-productos.json" to ordenProductosJson, "ajustes.json" to ajustesJson
++            )
+ 
+             onProgress(1f, "Importación completada.")
+             ZipImportReport(
+@@ -353,6 +361,7 @@ class ZipCatalogService(
+             val groups = repository.getAllGroupsSnapshot()
+             val providers = repository.getAllProvidersSnapshot()
+ 
++            val sourceConfig = com.example.data.local.SourceCatalogConfig(context)
+             val outStream = context.contentResolver.openOutputStream(outputUri)
+                 ?: throw IllegalStateException("No se pudo crear el archivo de respaldo.")
+ 
+@@ -362,14 +371,14 @@ class ZipCatalogService(
+                     writeZipText(zos, "datos/config/manifest.json", MarkdownManifestParser.toManifestJson(products, groups, providers))
+                     writeZipText(zos, "datos/config/grupos.json", MarkdownManifestParser.toGroupsJson(groups))
+                     writeZipText(zos, "datos/config/proveedores.json", MarkdownManifestParser.toProvidersJson(providers))
+-                    writeZipText(zos, "datos/config/colores.json", MarkdownManifestParser.toColorsJson(products))
+-                    writeZipText(zos, "datos/config/etiquetas.json", MarkdownManifestParser.toTagsJson(products))
+-                    writeZipText(zos, "datos/config/orden-productos.json", MarkdownManifestParser.toProductOrderJson(products))
+-                    writeZipText(zos, "datos/config/ajustes.json", MarkdownManifestParser.toSettingsJson())
++                    writeZipText(zos, "datos/config/colores.json", sourceConfig.merge("colores.json", MarkdownManifestParser.toColorsJson(products)))
++                    writeZipText(zos, "datos/config/etiquetas.json", sourceConfig.merge("etiquetas.json", MarkdownManifestParser.toTagsJson(products)))
++                    writeZipText(zos, "datos/config/orden-productos.json", sourceConfig.merge("orden-productos.json", MarkdownManifestParser.toProductOrderJson(products)))
++                    writeZipText(zos, "datos/config/ajustes.json", sourceConfig.merge("ajustes.json", MarkdownManifestParser.toSettingsJson()))
+ 
+                     products.forEachIndexed { idx, prod ->
+                         currentCoroutineContext().ensureActive()
+-                        val mdName = "datos/productos/${MarkdownManifestParser.slugify(prod.name)}-${prod.id.take(8)}.md"
++                        val mdName = "datos/productos/${MarkdownManifestParser.productFileName(prod)}"
+                         writeZipText(zos, mdName, MarkdownManifestParser.toMarkdown(prod))
+                         if (products.isNotEmpty() && (idx % 10 == 0 || idx == products.lastIndex)) {
+                             onProgress(0.22f + 0.38f * ((idx + 1f) / products.size), "Exportando ${prod.name}…")
+diff --git a/app/src/main/java/com/example/domain/logic/CatalogLogic.kt b/app/src/main/java/com/example/domain/logic/CatalogLogic.kt
+index b423c4e..cccf3d3 100644
+--- a/app/src/main/java/com/example/domain/logic/CatalogLogic.kt
++++ b/app/src/main/java/com/example/domain/logic/CatalogLogic.kt
+@@ -136,7 +136,7 @@ object ProviderPricingResolver {
+             }.trim().ifBlank { pp.providerId.ifBlank { "Proveedor" } }
+             val offerSale = pp.price.takeIf { it.isFinite() && it > 0.0 }
+             val effectiveSale = offerSale ?: fallbackSale
+-            val cost = PriceFormatter.parsePositiveDouble(pp.costText)
++            val cost = PriceFormatter.parseNonNegativeAmount(pp.costText)
+             val savedCommission = PriceFormatter.parseNonNegativeAmount(pp.commissionText)
+             val (profit, source) = computeProfit(effectiveSale, cost, savedCommission)
+             result.add(
+@@ -182,7 +182,7 @@ object ProviderPricingResolver {
+ 
+     fun resolveOptionPricing(option: ProductOption): ResolvedOptionPricing {
+         val sale = option.price.takeIf { it.isFinite() && it > 0.0 }
+-        val cost = PriceFormatter.parsePositiveDouble(option.costText)
++        val cost = PriceFormatter.parseNonNegativeAmount(option.costText)
+         val commission = PriceFormatter.parseNonNegativeAmount(option.commissionText)
+         val (profit, source) = computeProfit(sale, cost, commission)
+         return ResolvedOptionPricing(
+@@ -199,7 +199,7 @@ object ProviderPricingResolver {
+         baseRateCup: Double?
+     ): Double? {
+         if (provider == null) return null
+-        val rawCost = PriceFormatter.parsePositiveDouble(provider.costText) ?: return null
++        val rawCost = PriceFormatter.parseNonNegativeAmount(provider.costText) ?: return null
+         return convertToUsd(rawCost, productCurrency, baseRateCup)
+     }
+ 
+@@ -287,7 +287,7 @@ object CatalogSorter {
+             val matchesAvailability = filter.availability == null || product.availability == filter.availability
+             val matchesModality = filter.modality == null || product.modality == filter.modality
+             val matchesColor = filter.colorName == null ||
+-                product.detectedColorName.equals(filter.colorName, ignoreCase = true)
++                product.catalogColorNames.any { it.equals(filter.colorName, ignoreCase = true) }
+ 
+             matchesQuery && matchesGroup && matchesProvider && matchesAvailability && matchesModality && matchesColor
+         }
+diff --git a/app/src/main/java/com/example/domain/logic/MarkdownManifestParser.kt b/app/src/main/java/com/example/domain/logic/MarkdownManifestParser.kt
+index 183d3c2..948b009 100644
+--- a/app/src/main/java/com/example/domain/logic/MarkdownManifestParser.kt
++++ b/app/src/main/java/com/example/domain/logic/MarkdownManifestParser.kt
+@@ -117,6 +117,7 @@ object MarkdownManifestParser {
+         }
+ 
+         // 3. Parse ALL markdown files (ignoring papelera/trash!)
++        val seenMarkdownIds = mutableSetOf<String>()
+         val byIdIndex = products.mapIndexed { idx, p -> p.id to idx }.toMap().toMutableMap()
+         markdownFiles.entries
+             .filterNot { (path, _) -> isTrashPath(path) }
+@@ -132,6 +133,7 @@ object MarkdownManifestParser {
+                         knownImagePaths = knownImagePaths
+                     )
+                     if (product != null) {
++                        require(seenMarkdownIds.add(product.id)) { "ID duplicado: ${product.id}" }
+                         val existingIdx = byIdIndex[product.id]
+                         if (existingIdx != null) {
+                             products[existingIdx] = product
+@@ -184,6 +186,7 @@ object MarkdownManifestParser {
+         val trimmedFront = frontmatterText.trim()
+         if (trimmedFront.startsWith("{")) {
+             val obj = JSONObject(trimmedFront)
++            obj.put("_androidSourceFile", fileName)
+             return parseProductJsonObject(
+                 obj = obj,
+                 fallbackOrder = fallbackOrder,
+@@ -331,6 +334,13 @@ object MarkdownManifestParser {
+             }
+         }
+ 
++        if (!obj.has("offers") && !obj.has("providerPrices")) {
++            val price = parseJsonPositiveDouble(obj.opt("price"))
++            if (price != null) providerIds.forEach { pid ->
++                providerPrices.add(ProviderPrice(pid, providersMap[pid]?.name ?: pid, price, obj.optString("cost"), obj.optString("commission")))
++            }
++        }
++
+         // Plans / Variants (`planMode` + `plans` or legacy `options`)
+         val rawPlanMode = obj.optString("planMode")
+             .ifBlank { obj.optString("modality") }
+@@ -345,7 +355,7 @@ object MarkdownManifestParser {
+                 val oName = o.optString("name", o.optString("nombre", "")).trim()
+                 if (oName.isBlank()) continue
+                 val oPrice = parseJsonPositiveDouble(o.opt("price")) ?: parseJsonPositiveDouble(o.opt("precio")) ?: 0.0
+-                if (oPrice <= 0.0) continue
++                // Keep unpriced and unavailable options for round-trip fidelity.
+ 
+                 // Legacy rule: promote provider attached to variant up to product general providers
+                 val legacyOptProv = o.optString("provider", o.optString("proveedor", "")).trim()
+@@ -402,6 +412,7 @@ object MarkdownManifestParser {
+ 
+         // Availability (`inStock` boolean OR `availability` string)
+         val availability = when {
++            options.isNotEmpty() && options.all { it.stock == 0 } -> AvailabilityStatus.OUT_OF_STOCK
+             obj.has("availability") && obj.optString("availability").isNotBlank() ->
+                 AvailabilityStatus.fromCode(obj.optString("availability"))
+             obj.has("inStock") && !obj.isNull("inStock") -> {
+@@ -435,6 +446,7 @@ object MarkdownManifestParser {
+                         id = "${id}_img_$i",
+                         productId = id,
+                         relativePath = resolved,
++                        linkedOptionId = (raw as? JSONObject)?.optString("linkedOptionId")?.takeIf { it.isNotBlank() },
+                         sortOrder = i
+                     )
+                 )
+@@ -464,7 +476,7 @@ object MarkdownManifestParser {
+ 
+         val primaryPrice = parseJsonPositiveDouble(obj.opt("price"))
+             ?: parseJsonPositiveDouble(obj.opt("primaryPrice"))
+-            ?: providerPrices.firstOrNull { it.price > 0.0 }?.price
++            ?: providerPrices.filter { it.price > 0.0 }.maxOfOrNull { it.price }
+ 
+         val description = bodyDescription.ifBlank { obj.optString("description", "").trim() }
+ 
+@@ -482,6 +494,11 @@ object MarkdownManifestParser {
+             "createdAt", "updated", "updatedAt", "sortOrder", "revision"
+         )
+         val extraMeta = JSONObject()
++        extraMeta.put("_androidOriginalRevision", obj.optString("revision"))
++        extraMeta.put("_androidOriginalUpdated", updatedAt)
++        extraMeta.put("_androidColors", JSONObject(parsedColorIds.associateWith { colorsMap[it]?.name ?: it }))
++        extraMeta.put("_androidOriginalImages", obj.optJSONArray("images") ?: JSONArray())
++        extraMeta.put("_androidOriginalPlans", rawPlansArr ?: JSONArray())
+         val keysIt = obj.keys()
+         while (keysIt.hasNext()) {
+             val k = keysIt.next()
+@@ -725,12 +742,17 @@ object MarkdownManifestParser {
+                     val it = extra.keys()
+                     while (it.hasNext()) {
+                         val k = it.next()
+-                        put(k, extra.opt(k))
++                        if (!k.startsWith("_android")) put(k, extra.opt(k))
+                     }
+                 }
+             }
+             put("id", product.id)
+-            put("revision", product.revision)
++            val source = runCatching { JSONObject(product.legacyMetaJson) }.getOrDefault(JSONObject())
++            val originalRevision = source.optString("_androidOriginalRevision")
++            val revision = if (originalRevision.matches(Regex("[0-9a-fA-F]{32}")) &&
++                source.optLong("_androidOriginalUpdated", -1) == product.updatedAt) originalRevision
++            else UUID.nameUUIDFromBytes("${product.id}:${product.updatedAt}:${product.revision}".toByteArray()).toString().replace("-", "")
++            put("revision", revision)
+             put("condition", product.condition.code)
+             put("inStock", product.availability != AvailabilityStatus.OUT_OF_STOCK)
+             put("availability", product.availability.code)
+@@ -748,7 +770,8 @@ object MarkdownManifestParser {
+             product.detectedColorHex?.let { put("detectedColorHex", it) }
+             product.detectedColorName?.let { put("detectedColorName", it) }
+             product.groupId?.let { put("group", it) }
+-            product.providerIds.firstOrNull()?.let { put("provider", it) }
++            put("provider", product.providerIds.firstOrNull() ?: JSONObject.NULL)
++            put("providerIds", JSONArray(product.providerIds))
+             val offersArr = JSONArray()
+             product.providerPrices.forEach { pp ->
+                 offersArr.put(JSONObject().apply {
+@@ -760,6 +783,9 @@ object MarkdownManifestParser {
+                     put("commission", pp.commissionText)
+                 })
+             }
++            product.providerIds.filter { id -> product.providerPrices.none { it.providerId == id } }.forEach { id ->
++                offersArr.put(JSONObject().put("provider", id).put("price", "").put("cost", "").put("commission", ""))
++            }
+             put("offers", offersArr)
+             put(
+                 "planMode",
+@@ -771,25 +797,32 @@ object MarkdownManifestParser {
+             )
+             val plansArr = JSONArray()
+             product.options.forEach { opt ->
+-                plansArr.put(JSONObject().apply {
++                val original = source.optJSONArray("_androidOriginalPlans")
++                val previous = (0 until (original?.length() ?: 0)).mapNotNull { original?.optJSONObject(it) }
++                    .firstOrNull { it.optString("id") == opt.id || it.optString("name") == opt.name }
++                plansArr.put(JSONObject(previous?.toString() ?: "{}").apply {
+                     put("id", opt.id)
+                     put("name", opt.name)
+-                    put("price", formatNumberString(opt.price))
++                    put("price", if (opt.price > 0.0) formatNumberString(opt.price) else "")
+                     put("cost", opt.costText)
+                     put("commission", opt.commissionText)
+-                    opt.legacyProviderId?.let { put("provider", it) }
++                    put("provider", opt.legacyProviderId ?: JSONObject.NULL)
+                     put("description", opt.features.joinToString(" • "))
+                     put("tags", JSONArray(opt.features))
+                     put("inStock", opt.stock != 0)
+-                    opt.stock?.let { put("stock", it) }
++                    if (opt.stock != null) put("stock", opt.stock) else remove("stock")
+                 })
+             }
+             put("plans", plansArr)
+             val imgsArr = JSONArray()
+             product.images.forEach { img ->
+-                imgsArr.put(JSONObject().apply {
++                val original = source.optJSONArray("_androidOriginalImages")
++                val existing = (0 until (original?.length() ?: 0)).mapNotNull { original?.optJSONObject(it) }
++                    .firstOrNull { it.optString("src").substringAfterLast('/') == img.relativePath.substringAfterLast('/') }
++                imgsArr.put(JSONObject(existing?.toString() ?: "{}").apply {
+                     put("src", "datos/imagenes/${img.relativePath.substringAfterLast('/')}")
+-                    put("name", img.relativePath.substringAfterLast('/'))
++                    if (!has("name")) put("name", img.relativePath.substringAfterLast('/'))
++                    img.linkedOptionId?.let { put("linkedOptionId", it) }
+                 })
+             }
+             put("images", imgsArr)
+@@ -830,6 +863,7 @@ object MarkdownManifestParser {
+                 put("id", p.id)
+                 put("name", p.name)
+                 put("note", p.contactNote)
++                put("contact", p.contactNote)
+                 put("icon", p.iconName.ifBlank { "Store" })
+                 p.accentHex?.let { put("color", it) }
+                 put("sortOrder", p.sortOrder)
+@@ -894,7 +928,7 @@ object MarkdownManifestParser {
+     ): String {
+         val root = JSONObject()
+         root.put("archivos", JSONArray(listOf("grupos.json", "proveedores.json", "colores.json", "etiquetas.json", "orden-productos.json", "ajustes.json")))
+-        root.put("productos", JSONArray(products.map { "${slugify(it.name)}-${it.id.take(8)}.md" }))
++        root.put("productos", JSONArray(products.map(::productFileName)))
+         root.put("imagenes", JSONArray(products.flatMap { it.images }.map { it.relativePath.substringAfterLast('/') }.distinct()))
+         root.put("papelera", JSONArray())
+         root.put("version", "1.13.3")
+@@ -902,9 +936,15 @@ object MarkdownManifestParser {
+         return root.toString(2)
+     }
+ 
++    fun productFileName(product: Product): String {
++        val name = runCatching { JSONObject(product.legacyMetaJson).optString("_androidSourceFile") }.getOrDefault("")
++        return name.takeIf { it.endsWith(".md", true) && '/' !in it && '\\' !in it }
++            ?: "${slugify(product.name)}-${product.id.take(8)}.md"
++    }
++
+     fun isTrashPath(path: String): Boolean {
+         val lower = path.replace('\\', '/').lowercase(Locale.ROOT)
+-        return lower.contains("/papelera/") || lower.startsWith("papelera/")
++        return lower.split('/').any { it == "papelera" || it == "historial" || it == "logs" }
+     }
+ 
+     private fun extractFrontmatter(content: String): Pair<String, String> {
+diff --git a/app/src/main/java/com/example/domain/model/CatalogModels.kt b/app/src/main/java/com/example/domain/model/CatalogModels.kt
+index 78bbf85..5a16ae3 100644
+--- a/app/src/main/java/com/example/domain/model/CatalogModels.kt
++++ b/app/src/main/java/com/example/domain/model/CatalogModels.kt
+@@ -146,15 +146,22 @@ data class Product(
+      */
+     val displayPrice: Double?
+         get() = when (modality) {
+-            CommercialModality.SINGLE_PRICE -> primaryPrice
++            CommercialModality.SINGLE_PRICE -> (providerPrices.map { it.price } + listOfNotNull(primaryPrice)).filter { it.isFinite() && it > 0 }.maxOrNull()
+             CommercialModality.VARIANTS, CommercialModality.PLANS -> {
+-                options.filter { it.price > 0.0 }.minOfOrNull { it.price } ?: primaryPrice
++                options.filter { it.price > 0.0 && it.stock != 0 }.minOfOrNull { it.price } ?: options.filter { it.price > 0.0 }.minOfOrNull { it.price } ?: primaryPrice
+             }
+         }
+ 
+     val hasMultiplePrices: Boolean
+         get() = modality != CommercialModality.SINGLE_PRICE &&
+-            options.map { it.price }.distinct().size > 1
++            options.size > 1
++
++    val catalogColorNames: List<String>
++        get() {
++            val stored = runCatching { org.json.JSONObject(legacyMetaJson).optJSONObject("_androidColors") }.getOrNull()
++            return (listOfNotNull(detectedColorName) + colorIds.map { stored?.optString(it)?.takeIf { n -> n.isNotBlank() } ?: it })
++                .distinct()
++        }
+ 
+     val coverImagePath: String?
+         get() = images.minByOrNull { it.sortOrder }?.relativePath
+@@ -255,5 +262,7 @@ data class EditorDraft(
+     val imagePaths: List<String>,
+     val detectedColorHex: String?,
+     val detectedColorName: String?,
+-    val savedAt: Long = System.currentTimeMillis()
++    val savedAt: Long = System.currentTimeMillis(),
++    val providerCostTexts: Map<String, String>? = null,
++    val providerCommissionTexts: Map<String, String>? = null
+ )
+diff --git a/app/src/main/java/com/example/domain/model/CatalogMonthlyProfit.kt b/app/src/main/java/com/example/domain/model/CatalogMonthlyProfit.kt
+new file mode 100644
+index 0000000..ed5f4df
+--- /dev/null
++++ b/app/src/main/java/com/example/domain/model/CatalogMonthlyProfit.kt
+@@ -0,0 +1,108 @@
++package com.example.domain.model
++
++import com.example.domain.logic.PriceFormatter
++import java.time.LocalDate
++
++data class MonthlyProfitLine(
++    val entry: SubscriptionEntry,
++    val product: Product?,
++    val revenue: Double?,
++    val cost: Double?,
++    val issue: String?
++)
++
++data class MonthlyProfitResult(val lines: List<MonthlyProfitLine>, val summary: ServiceProfitSummary)
++
++object CatalogMonthlyProfit {
++    fun serviceKey(name: String): String = when (val key = normalizeServiceKey(name)) {
++        "gemini pro", "google ai pro", "google ia pro" -> "google ia pro"
++        "perfil netflix", "netflix perfil personal", "netflix (1 perfil)", "netflix 1 perfil" -> "netflix (1 perfil)"
++        "surfshark", "surfshark vpn", "surfshark vpn (2 perfiles)", "vpn surfshark", "surfshark (2 perfiles)", "surfshark 2 perfiles" -> "vpn surfshark"
++        "capcut pro", "capcut" -> "capcut"
++        "chatgpt personal", "chatgpt plus personal" -> "chatgpt plus personal"
++        "chatgpt compartido", "chatgpt plus compartido" -> "chatgpt plus compartido"
++        "oleadatv personal", "oleadatv" -> "oleadatv"
++        "spotify perfil premium", "spotify" -> "spotify"
++        "canva", "canva pro" -> "canva pro"
++        "xuper", "xupertv" -> "xupertv"
++        else -> key
++    }
++
++    fun calculate(
++        entries: List<SubscriptionEntry>, links: List<ServiceProductLink>,
++        products: List<EligibleServiceProduct>, manualCosts: List<ServiceCostEntry>,
++        today: LocalDate, baseRate: Double?, surcharge: Double,
++        selectedProvider: (String, String) -> String? = { _, _ -> null }
++    ): MonthlyProfitResult {
++        val active = entries.filter { entry ->
++            entry.kind == SubscriptionKind.CLIENT && !entry.isDemo &&
++                entry.dueDate?.isAfter(today) == true &&
++                SubscriptionDateParser.parseFlexibleDate(entry.startDateRaw)?.isAfter(today) == false
++        }
++        fun usd(raw: String, currency: String): Double? {
++            val value = PriceFormatter.parseNonNegativeAmount(raw) ?: return null
++            return when (currency.uppercase(java.util.Locale.ROOT)) {
++                "USD" -> value
++                "CUP" -> baseRate?.takeIf { it.isFinite() && it > 0 }?.let { value / it }
++                else -> null
++            }
++        }
++        val lines = active.map { entry ->
++            val key = serviceKey(entry.service)
++            val months = entry.durationMonths?.takeIf { it > 0 }
++            val revenue = entry.amountUsd?.takeIf { it.isFinite() && it > 0 }?.let { amount -> months?.let { amount / it } }
++            val matchingLinks = links.filter { serviceKey(it.serviceName) == key }.map { it.productId }.distinct()
++            val product = if (matchingLinks.isNotEmpty()) {
++                matchingLinks.singleOrNull()?.let { id -> products.singleOrNull { it.product.id == id }?.product }
++            } else {
++                products.singleOrNull { serviceKey(it.product.name) == key }?.product
++            }
++            val manualValues = manualCosts.filter { serviceKey(it.serviceName) == key }.map { it.costUsd }.distinct()
++            val manual = manualValues.singleOrNull()?.takeIf { it.isFinite() && it >= 0 }
++            var cost: Double? = null
++            var issue: String? = null
++            when {
++                revenue == null -> issue = "Importe o duración inválidos"
++                manualValues.size > 1 -> issue = "Costos manuales contradictorios"
++                // Confirmed by owner: profiles are supplied from an existing personal subscription.
++                key == "vpn surfshark" -> cost = 0.0
++                product == null -> issue = "Vínculo de catálogo pendiente o ambiguo"
++                product.modality != CommercialModality.SINGLE_PRICE -> {
++                    val option = if (key == "spotify") {
++                        val planName = when (months) { 1 -> "plan individual"; 3 -> "oferta 3 meses"; else -> "" }
++                        product.options.singleOrNull { normalizeServiceKey(it.name) == planName }
++                    } else product.options.singleOrNull()
++                    if (option == null) issue = "Plan del proveedor sin identificar"
++                    else {
++                        val planMonths = if (key == "spotify" && normalizeServiceKey(option.name) == "oferta 3 meses") 3 else 1
++                        cost = usd(option.costText, product.currency)?.div(planMonths)
++                        if (cost == null) issue = "Sin costo del plan: editar producto"
++                    }
++                }
++                else -> {
++                    val offers = product.providerPrices
++                    val providerId = selectedProvider(key, product.id)
++                    val provider = if (providerId == null) offers.singleOrNull() else offers.singleOrNull { it.providerId == providerId }
++                    cost = provider?.let { usd(it.costText, product.currency) }
++                    if (cost == null) issue = if (offers.size > 1 && provider == null) "Selecciona proveedor" else "Sin costo de proveedor: editar producto"
++                }
++            }
++            if (cost == null && revenue != null && manual != null && manualValues.size == 1 && matchingLinks.size <= 1) {
++                cost = manual
++                issue = null
++            }
++            MonthlyProfitLine(entry, product, revenue, cost, issue)
++        }
++        val known = lines.filter { it.issue == null && it.cost != null && it.revenue != null }
++        val income = lines.mapNotNull { it.revenue }.sum().takeIf { lines.any { it.revenue != null } }
++        val cost = known.sumOf { it.cost!! }.takeIf { known.isNotEmpty() }
++        val profit = cost?.let { known.sumOf { it.revenue!! } - it }
++        val rate = SubscriptionPricing.applicableRateCup(SubscriptionKind.CLIENT, baseRate, surcharge)
++        val profitCup = if (cost != null && rate != null && baseRate != null)
++            known.sumOf { it.revenue!! } * rate - cost * baseRate else null
++        return MonthlyProfitResult(lines, ServiceProfitSummary(
++            active.size, income, income?.let { v -> rate?.let { v * it } }, known.size, cost,
++            profit, profitCup, lines.filter { it.issue != null }.map { it.entry.service }.distinct().sorted()
++        ))
++    }
++}
+diff --git a/app/src/main/java/com/example/domain/model/ServiceCostsConfig.kt b/app/src/main/java/com/example/domain/model/ServiceCostsConfig.kt
+index d73a7a3..abc06ac 100644
+--- a/app/src/main/java/com/example/domain/model/ServiceCostsConfig.kt
++++ b/app/src/main/java/com/example/domain/model/ServiceCostsConfig.kt
+@@ -174,7 +174,8 @@ object ServiceProductMatcher {
+         val query = normalizeServiceKey(serviceName)
+         if (query.length < 2 || eligible.isEmpty()) return null
+ 
+-        eligible.firstOrNull { it.normalizedName == query }?.let { return it }
++        val exact = eligible.filter { CatalogMonthlyProfit.serviceKey(it.product.name) == CatalogMonthlyProfit.serviceKey(serviceName) }
++        if (exact.isNotEmpty()) return exact.singleOrNull()
+ 
+         return eligible
+             .filter { item ->
+@@ -199,7 +200,7 @@ object ServiceProductMatcher {
+         val key = normalizeServiceKey(serviceName)
+         if (key.isEmpty() || eligible.isEmpty()) return null
+ 
+-        val manual = links.firstOrNull { it.normalizedKey == key }
++        val manual = links.firstOrNull { CatalogMonthlyProfit.serviceKey(it.serviceName) == CatalogMonthlyProfit.serviceKey(serviceName) }
+         if (manual != null) {
+             val found = eligible.firstOrNull { it.product.id == manual.productId }
+             if (found != null) {
+diff --git a/app/src/main/java/com/example/domain/model/SubscriptionModels.kt b/app/src/main/java/com/example/domain/model/SubscriptionModels.kt
+index d851eb1..21f1298 100644
+--- a/app/src/main/java/com/example/domain/model/SubscriptionModels.kt
++++ b/app/src/main/java/com/example/domain/model/SubscriptionModels.kt
+@@ -424,7 +424,7 @@ object SubscriptionSheetParser {
+     private fun jsonArrayToMatrix(arr: JSONArray): List<List<String>> {
+         val rows = mutableListOf<List<String>>()
+         for (i in 0 until arr.length()) {
+-            val rowArr = arr.optJSONArray(i) ?: continue
++            val rowArr = arr.optJSONArray(i) ?: JSONArray()
+             val cells = MutableList(8) { colIdx ->
+                 if (colIdx < rowArr.length() && !rowArr.isNull(colIdx)) {
+                     rowArr.opt(colIdx)?.toString().orEmpty().trim()
+@@ -477,6 +477,7 @@ object SubscriptionSheetParser {
+                 ?.toInt()?.takeIf { it > 0 && it <= 120 }
+             val email = cols[7]
+ 
++            if (clientName.isBlank() && service.isBlank()) return@forEachIndexed
+             seenContentInSection = true
+             entries.add(
+                 SubscriptionEntry(
+@@ -499,7 +500,7 @@ object SubscriptionSheetParser {
+     private fun isHeaderRow(cols: List<String>): Boolean {
+         val a = cols[0].lowercase(Locale.ROOT)
+         val c = cols[2].lowercase(Locale.ROOT)
+-        return (a == "cliente" || a.startsWith("cliente") || a == "nombre") &&
++        return (normalizeServiceKey(a).startsWith("gestion de subscriptores") || normalizeServiceKey(a).startsWith("gestion de suscriptores")) || (a == "cliente" || a.startsWith("cliente") || a == "nombre") &&
+             (c.contains("servicio") || cols[3].lowercase(Locale.ROOT).contains("fecha"))
+     }
+ 
+diff --git a/app/src/main/java/com/example/ui/components/CatalogCards.kt b/app/src/main/java/com/example/ui/components/CatalogCards.kt
+index af77dbd..44f3ab8 100644
+--- a/app/src/main/java/com/example/ui/components/CatalogCards.kt
++++ b/app/src/main/java/com/example/ui/components/CatalogCards.kt
+@@ -256,14 +256,10 @@ fun ConditionPill(condition: ProductCondition, modifier: Modifier = Modifier) {
+ }
+ 
+ internal fun extractProductHighlights(product: Product): List<String> {
+-    val optionFeatures = product.options
+-        .flatMap { it.features }
+-        .map { it.trim() }
+-        .filter { it.isNotEmpty() }
+     val tags = product.tags
+         .map { it.trim() }
+         .filter { it.isNotEmpty() }
+-    return (optionFeatures + tags).distinctBy { it.lowercase() }
++    return tags.distinctBy { it.lowercase() }
+ }
+ 
+ private fun resolveProviderOffers(
+@@ -549,7 +545,7 @@ fun CatalogGridCard(
+             )
+         }
+         // 4. Proveedor chip con icono y precio
+-        if (!hideInternalCosts && providerOffers.isNotEmpty()) {
++        if (providerOffers.isNotEmpty()) {
+             FlowRow(
+                 modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+@@ -558,9 +554,9 @@ fun CatalogGridCard(
+                 providerOffers.take(2).forEach { offer ->
+                     ProviderPriceChip(
+                         providerName = offer.providerName,
+-                        price = offer.costPrice,
++                        price = null,
+                         currency = product.currency,
+-                        isCost = true
++                        isCost = false
+                     )
+                 }
+                 if (providerOffers.size > 2) {
+@@ -664,7 +660,7 @@ fun CatalogListRow(
+                 )
+             }
+             // 4. Proveedor chip con icono, costo real y conteo
+-            if (!hideInternalCosts && providerOffers.isNotEmpty()) {
++            if (providerOffers.isNotEmpty()) {
+                 FlowRow(
+                     modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+@@ -673,9 +669,9 @@ fun CatalogListRow(
+                     providerOffers.take(2).forEach { offer ->
+                         ProviderPriceChip(
+                             providerName = offer.providerName,
+-                            price = offer.costPrice,
++                            price = null,
+                             currency = product.currency,
+-                            isCost = true
++                            isCost = false
+                         )
+                     }
+                     if (providerOffers.size > 2) {
+@@ -772,7 +768,7 @@ fun CatalogCompactRow(
+                 )
+             }
+             // 4. Proveedor chip con icono, costo real y conteo
+-            if (!hideInternalCosts && firstProvider != null) {
++            if (firstProvider != null) {
+                 Row(
+                     horizontalArrangement = Arrangement.spacedBy(4.dp),
+                     verticalAlignment = Alignment.CenterVertically
+@@ -782,9 +778,9 @@ fun CatalogCompactRow(
+                         modifier = Modifier
+                             .weight(1f, fill = false)
+                             .optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
+-                        price = firstProvider.costPrice,
++                        price = null,
+                         currency = product.currency,
+-                        isCost = true
++                        isCost = false
+                     )
+                     if (providerOffers.size > 1) {
+                         ProviderCountChip(text = "+${providerOffers.size - 1}")
+diff --git a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+index 121611b..4e61a32 100644
+--- a/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ClientsScreen.kt
+@@ -164,6 +164,7 @@ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.example.domain.logic.WhatsAppMessageComposer
++import com.example.domain.model.CatalogMonthlyProfit
+ import com.example.domain.model.CatalogGroup
+ import com.example.domain.model.ClientsViewMode
+ import com.example.domain.model.EligibleServiceProduct
+@@ -222,6 +223,14 @@ fun ClientsScreen(
+         ServiceProductMatcher.eligibleProducts(catalogProducts, catalogGroups)
+     }
+     val context = LocalContext.current
++    val profitPrefs = remember(context) { context.getSharedPreferences("monthly_profit_provider", 0) }
++    var profitRevision by remember { mutableIntStateOf(0) }
++    val providerSelection: (String, String) -> String? = { key, id -> profitPrefs.getString("$key:$id", null) }
++    val monthlyProfit = remember(uiState.allEntries, uiState.serviceProductLinks, eligibleServiceProducts,
++        uiState.serviceCosts, uiState.today, uiState.baseRateCup, uiState.clientSurchargeCup, profitRevision) {
++        CatalogMonthlyProfit.calculate(uiState.allEntries, uiState.serviceProductLinks, eligibleServiceProducts,
++            uiState.serviceCosts, uiState.today, uiState.baseRateCup, uiState.clientSurchargeCup, providerSelection)
++    }
+     val haptics = LocalHapticFeedback.current
+     val snackbarHostState = remember { SnackbarHostState() }
+     val headerHazeState = rememberHazeState()
+@@ -231,6 +240,7 @@ fun ClientsScreen(
+     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+     val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
+ 
++    var showPaymentHistory by remember { mutableStateOf(false) }
+     var paymentTarget by remember { mutableStateOf<SubscriptionEntry?>(null) }
+     var paymentDateDraft by remember { mutableStateOf("") }
+     var paymentDateError by remember { mutableStateOf<String?>(null) }
+@@ -557,7 +567,7 @@ fun ClientsScreen(
+                         dueSoonCount = uiState.dueSoonCount,
+                         overdueCount = uiState.overdueCount,
+                         totalClientsCount = uiState.activeClientsCount,
+-                        profitSummary = uiState.profitSummary,
++                        profitSummary = monthlyProfit.summary,
+                         baseRateCup = uiState.baseRateCup,
+                         clientSurchargeCup = uiState.clientSurchargeCup,
+                         onOpenServiceCosts = { showServiceCostsDialog = true },
+@@ -712,14 +722,19 @@ fun ClientsScreen(
+                 }
+ 
+                 if (uiState.viewMode == ClientsViewMode.SUMMARY) {
++                    item(key = "payment_history") {
++                        OutlinedButton(onClick = { showPaymentHistory = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
++                            Text("Historial de pagos")
++                        }
++                    }
+                     item(key = "monthly_catalog_profit") {
+                         MonthlyCatalogProfitCard(
+-                            entries = uiState.allEntries,
+-                            links = uiState.serviceProductLinks,
+-                            products = catalogProducts,
+-                            today = uiState.today,
+-                            baseRate = uiState.baseRateCup,
+-                            surcharge = uiState.clientSurchargeCup,
++                            result = monthlyProfit,
++                            selectedProvider = providerSelection,
++                            onSelectProvider = { key, id, provider ->
++                                profitPrefs.edit().putString("$key:$id", provider).apply()
++                                profitRevision++
++                            },
+                             onLinks = { showServiceLinks = true },
+                             modifier = Modifier.padding(horizontal = 16.dp)
+                         )
+@@ -1513,12 +1528,16 @@ fun ClientsScreen(
+         )
+     }
+ 
++    if (showPaymentHistory) {
++        WorkspaceHistoryDialog(context, payments = true, onDismiss = { showPaymentHistory = false },
++            onRestore = { viewModel.restorePayment(context, it) })
++    }
+     if (showServiceCostsDialog) {
+         ServiceCostsDialog(
+             costs = uiState.serviceCosts,
+             links = uiState.serviceProductLinks,
+             eligibleProducts = eligibleServiceProducts,
+-            missingServices = uiState.profitSummary.missingServices,
++            missingServices = monthlyProfit.summary.missingServices,
+             fileHint = remember(context) { ServiceCostCodec.filePathHint(context) },
+             onSaveCost = { name, cost -> viewModel.saveServiceCost(context, name, cost) },
+             onDeleteCost = { name -> viewModel.removeServiceCost(context, name) },
+@@ -1889,7 +1908,7 @@ private fun ClientsTopOverviewCard(
+                                 modifier = Modifier.size(16.dp)
+                             )
+                             Text(
+-                                text = "Ganancias",
++                                text = if (profitSummary.matchedCostClientsCount < profitSummary.totalClientsCount) "Ganancia parcial" else "Ganancia mensual",
+                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                 maxLines = 1
+@@ -1904,7 +1923,7 @@ private fun ClientsTopOverviewCard(
+                     }
+                     Text(
+                         text = if (profitSummary.hasAnyConfiguredProfit) {
+-                            SubscriptionPricing.formatUsd(profitSummary.totalProfitUsd)
++                            profitSummary.totalProfitUsd?.let { String.format(Locale.US, "%.2f USD", it) } ?: "—"
+                         } else {
+                             "Configurar"
+                         },
+@@ -1914,7 +1933,7 @@ private fun ClientsTopOverviewCard(
+                     )
+                     val subtitle = when {
+                         profitSummary.totalProfitCup != null ->
+-                            "${SubscriptionPricing.formatCupSpaceSeparated(profitSummary.totalProfitCup)} · ${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount}"
++                            "${String.format(Locale.US, "%,.0f CUP", profitSummary.totalProfitCup)} · ${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount}"
+                         profitSummary.hasAnyConfiguredProfit ->
+                             "${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount} con costo"
+                         else ->
+diff --git a/app/src/main/java/com/example/ui/screens/MonthlyCatalogProfitCard.kt b/app/src/main/java/com/example/ui/screens/MonthlyCatalogProfitCard.kt
+index db80c85..8c282a2 100644
+--- a/app/src/main/java/com/example/ui/screens/MonthlyCatalogProfitCard.kt
++++ b/app/src/main/java/com/example/ui/screens/MonthlyCatalogProfitCard.kt
+@@ -5,174 +5,53 @@ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
+-import com.example.domain.logic.PriceFormatter
+-import com.example.domain.logic.ProviderPricingResolver
+ import com.example.domain.model.*
+-import java.time.LocalDate
+ import java.util.Locale
+ 
+ @Composable
+ internal fun MonthlyCatalogProfitCard(
+-    entries: List<SubscriptionEntry>,
+-    links: List<ServiceProductLink>,
+-    products: List<Product>,
+-    today: LocalDate,
+-    baseRate: Double?,
+-    surcharge: Double,
++    result: MonthlyProfitResult,
++    selectedProvider: (String, String) -> String?,
++    onSelectProvider: (String, String, String) -> Unit,
+     onLinks: () -> Unit,
+     modifier: Modifier = Modifier
+ ) {
+-    val context = LocalContext.current
+-    val prefs = remember(context) { context.getSharedPreferences("monthly_profit_provider", 0) }
+-    var revision by remember { mutableIntStateOf(0) }
+-    val active = entries.filter { it.kind == SubscriptionKind.CLIENT && !it.isDemo &&
+-        it.dueDate?.isAfter(today) == true &&
+-        SubscriptionDateParser.parseFlexibleDate(it.startDateRaw)?.let { start -> !start.isAfter(today) } == true }
+-    val groups = active.groupBy { normalizeServiceKey(it.service) }
+-    val productMap = products.associateBy { it.id }
+-    val linkMap = links.associateBy { it.normalizedKey }
+-    val rows = groups.map { (key, clients) ->
+-        val product = linkMap[key]?.let { productMap[it.productId] }
+-        val candidates = product?.providerPrices.orEmpty()
+-        val stored = prefs.getString("$key:${product?.id}", null).also { revision }
+-        val provider = if (stored == null) candidates.singleOrNull() else candidates.singleOrNull { it.providerId == stored }
+-        // Read real provider cost (costText) and saved commission (commissionText); never treat sale price as cost.
+-        val cost = product?.let { ProviderPricingResolver.resolveCatalogUnitCostUsd(it.currency, provider, baseRate) }
+-        val savedCommission = product?.let { ProviderPricingResolver.resolveCatalogUnitCommissionUsd(it.currency, provider, baseRate) }
+-        val revenue = clients.map { entry ->
+-            val months = entry.durationMonths?.takeIf { it > 0 }
+-            entry.amountUsd?.takeIf { it.isFinite() && it > 0 }?.let { amount -> months?.let { amount / it } }
+-        }
+-        val revenueSum = revenue.filterNotNull().sum()
+-        // A shared account cannot safely be treated as a separate provider purchase per customer.
+-        val shared = clients.any { it.accountEmail.isBlank() } || clients.map { it.accountEmail.trim().lowercase(Locale.ROOT) }.distinct().size != clients.size
+-        val reason = when {
+-            product == null -> "Vínculo de catálogo pendiente"
+-            candidates.isEmpty() -> "Sin precio de proveedor: editar producto en la base de datos seleccionada"
+-            provider == null -> "Selecciona proveedor"
+-            savedCommission == null && cost == null -> "Sin costo de proveedor registrado: editar producto en el catálogo (no se usa precio de venta)"
+-            shared -> "Cuenta compartida o sin identificar: costo por cliente sin confirmar"
+-            savedCommission == null && revenue.any { it == null } -> "Importe o duración pendiente"
+-            else -> null
+-        }
+-        MonthlyProfitRow(
+-            key = key,
+-            name = clients.first().service,
+-            product = product,
+-            count = clients.size,
+-            revenue = revenueSum,
+-            unitCost = cost,
+-            unitSavedCommission = savedCommission,
+-            reason = reason
+-        )
+-    }
+-    val known = rows.filter { it.reason == null }
+-    val income = known.sumOf { it.revenue }
+-    val costs = known.sumOf { (it.unitCost ?: 0.0) * it.count }
+-    val totalProfit = known.sumOf { row ->
+-        val saved = row.unitSavedCommission
+-        if (saved != null) saved * row.count else row.revenue - (row.unitCost ?: 0.0) * row.count
+-    }
+-    val hasSavedCommissionRows = known.any { it.unitSavedCommission != null }
+-    val knownWithCostCount = known.count { it.unitCost != null }
+-    fun usd(value: Double) = String.format(Locale.US, "%.2f USD", value)
++    val summary = result.summary
++    fun usd(value: Double?) = value?.let { String.format(Locale.US, "%.2f USD", it) } ?: "Sin calcular"
+     Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+             Text("Rentabilidad mensual estimada", style = MaterialTheme.typography.titleLarge)
+-            Text("Ganancia bruta conocida", style = MaterialTheme.typography.labelLarge)
+-            Text(if (known.isEmpty()) "Sin calcular" else usd(totalProfit), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+-            Text(
+-                if (known.isNotEmpty() && knownWithCostCount < known.size) {
+-                    "Ingresos conocidos: ${usd(income)} · Costos registrados: ${usd(costs)}"
+-                } else {
+-                    "Ingresos conocidos: ${usd(income)} · Costos conocidos: ${usd(costs)}"
+-                }
+-            )
+-            Text("${known.sumOf { it.count }} de ${active.size} suscripciones con ganancia calculable")
+-            Text(
+-                if (hasSavedCommissionRows) {
+-                    "Estimación mensual de suscripciones vigentes. Prioriza comisión guardada cuando existe; si no, usa venta − costo del proveedor."
+-                } else {
+-                    "Estimación mensual de suscripciones vigentes, no cobros históricos. Costo real de proveedor supuesto mensual por cuenta individual."
+-                },
+-                style = MaterialTheme.typography.bodySmall
+-            )
+-            if (baseRate != null && baseRate.isFinite() && baseRate > 0 && known.isNotEmpty()) {
+-                val estimatedCup = known.sumOf { row ->
+-                    val saved = row.unitSavedCommission
+-                    if (saved != null) saved * row.count * baseRate
+-                    else row.revenue * (baseRate + surcharge) - (row.unitCost ?: 0.0) * row.count * baseRate
+-                }
+-                Text(String.format(Locale.US, "Equivalente estimado: %.2f CUP", estimatedCup))
+-            }
++            Text(if (summary.matchedCostClientsCount == summary.totalClientsCount) "Ganancia mensual" else "Ganancia parcial (faltan costos)")
++            Text(usd(summary.totalProfitUsd), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
++            Text("Ingresos mensuales: ${usd(summary.totalRevenueUsd)} · Costos confirmados: ${usd(summary.totalCostUsd)}")
++            Text("${summary.matchedCostClientsCount} de ${summary.totalClientsCount} suscripciones calculadas")
++            Text("Estimación de suscripciones vigentes, no cobros históricos. Los importes de varios meses se prorratean.", style = MaterialTheme.typography.bodySmall)
+             OutlinedButton(onClick = onLinks) { Text("Configurar vínculos de servicios") }
+-            rows.sortedBy { it.name.lowercase(Locale.ROOT) }.forEach { row ->
++            result.lines.groupBy { CatalogMonthlyProfit.serviceKey(it.entry.service) }.toSortedMap().forEach { (key, lines) ->
+                 HorizontalDivider()
+-                Text(row.name, style = MaterialTheme.typography.titleMedium)
+-                Text("${row.count} suscripciones · Ingreso mensual: ${usd(row.revenue)}")
+-                row.product?.let { product ->
+-                    var open by remember(row.key, product.id) { mutableStateOf(false) }
+-                    val selectedProvider = prefs.getString("${row.key}:${product.id}", null)
+-                        ?.let { id -> product.providerPrices.firstOrNull { it.providerId == id } }
+-                        ?: product.providerPrices.singleOrNull()
+-                    val selectedLabel = selectedProvider?.let { p ->
+-                        p.providerName.ifBlank { p.providerId }
+-                    } ?: "Seleccionar"
++                Text(lines.first().entry.service, style = MaterialTheme.typography.titleMedium)
++                Text("${lines.size} suscripciones · Ingreso mensual: ${usd(lines.mapNotNull { it.revenue }.sum())}")
++                val product = lines.first().product
++                if (product != null && product.modality == CommercialModality.SINGLE_PRICE && product.providerPrices.size > 1) {
++                    var open by remember(key, product.id) { mutableStateOf(false) }
++                    val chosen = product.providerPrices.firstOrNull { it.providerId == selectedProvider(key, product.id) }
+                     Box {
+-                        TextButton(onClick = { open = true }) { Text("Proveedor: $selectedLabel") }
++                        TextButton(onClick = { open = true }) { Text("Proveedor: ${chosen?.providerName ?: "Seleccionar"}") }
+                         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                             product.providerPrices.forEach { provider ->
+-                                val parsedCost = PriceFormatter.parsePositiveDouble(provider.costText)
+-                                val parsedComm = PriceFormatter.parseNonNegativeAmount(provider.commissionText)
+-                                val detailText = when {
+-                                    parsedCost != null && parsedComm != null ->
+-                                        "Costo ${PriceFormatter.format(parsedCost, product.currency)} · Com. ${PriceFormatter.formatSigned(parsedComm, product.currency)}"
+-                                    parsedCost != null ->
+-                                        "Costo ${PriceFormatter.format(parsedCost, product.currency)}"
+-                                    parsedComm != null ->
+-                                        "Comisión ${PriceFormatter.formatSigned(parsedComm, product.currency)}"
+-                                    else -> "Sin costo registrado"
+-                                }
+-                                DropdownMenuItem(
+-                                    text = { Text("${provider.providerName.ifBlank { provider.providerId }} · $detailText") },
+-                                    onClick = {
+-                                        prefs.edit().putString("${row.key}:${product.id}", provider.providerId).apply()
+-                                        revision++
+-                                        open = false
+-                                    }
+-                                )
++                                DropdownMenuItem(text = { Text(provider.providerName) }, onClick = {
++                                    onSelectProvider(key, product.id, provider.providerId)
++                                    open = false
++                                })
+                             }
+                         }
+                     }
+                 }
+-                if (row.reason != null) {
+-                    Text(row.reason, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+-                } else {
+-                    val unitComm = row.unitSavedCommission
+-                    val unitCost = row.unitCost
+-                    if (unitComm != null) {
+-                        val commTotal = unitComm * row.count
+-                        val costPart = unitCost?.let { "Costo mensual: ${usd(it * row.count)} · " }.orEmpty()
+-                        Text("${costPart}Ganancia: ${usd(commTotal)} (comisión guardada)")
+-                    } else if (unitCost != null) {
+-                        val totalCost = unitCost * row.count
+-                        Text("Costo mensual: ${usd(totalCost)} · Ganancia: ${usd(row.revenue - totalCost)}")
+-                    }
+-                }
++                val known = lines.filter { it.issue == null && it.cost != null && it.revenue != null }
++                if (known.isNotEmpty()) Text("Costo: ${usd(known.sumOf { it.cost!! })} · Ganancia: ${usd(known.sumOf { it.revenue!! - it.cost!! })}")
++                lines.mapNotNull { it.issue }.distinct().forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+             }
+         }
+     }
+ }
+-
+-private data class MonthlyProfitRow(
+-    val key: String,
+-    val name: String,
+-    val product: Product?,
+-    val count: Int,
+-    val revenue: Double,
+-    val unitCost: Double?,
+-    val unitSavedCommission: Double?,
+-    val reason: String?
+-)
+diff --git a/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt b/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
+index f68a7d2..fd69b50 100644
+--- a/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/ProductDetailAndEditorScreen.kt
+@@ -702,6 +702,9 @@ fun ProductEditorScreen(
+     var selectedImageIndex by remember { mutableIntStateOf(0) }
+     var editingImagePath by remember { mutableStateOf<String?>(null) }
+ 
++    var optEditingId by remember { mutableStateOf<String?>(null) }
++    var optCost by remember { mutableStateOf("") }
++    var optCommission by remember { mutableStateOf("") }
+     var optName by remember { mutableStateOf("") }
+     var optPrice by remember { mutableStateOf("") }
+     var optStock by remember { mutableStateOf("") }
+@@ -1312,6 +1315,15 @@ fun ProductEditorScreen(
+                                         Text(opt.features.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                     }
+                                 }
++                                IconButton(onClick = {
++                                    optEditingId = opt.id
++                                    optName = opt.name
++                                    optPrice = PriceFormatter.formatInput(opt.price)
++                                    optStock = opt.stock?.toString().orEmpty()
++                                    optFeatures = opt.features.joinToString(", ")
++                                    optCost = opt.costText
++                                    optCommission = opt.commissionText
++                                }) { Icon(Icons.Rounded.Edit, contentDescription = "Editar opción") }
+                                 IconButton(onClick = { viewModel.removeOption(opt.id) }) {
+                                     Icon(Icons.Rounded.Delete, contentDescription = "Eliminar opción", tint = MaterialTheme.colorScheme.error)
+                                 }
+@@ -1355,18 +1367,26 @@ fun ProductEditorScreen(
+                         shape = RoundedCornerShape(14.dp),
+                         modifier = Modifier.fillMaxWidth()
+                     )
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        OutlinedTextField(optCost, { optCost = it }, label = { Text("Costo proveedor") },
++                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
++                        OutlinedTextField(optCommission, { optCommission = it }, label = { Text("Comisión") },
++                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
++                    }
++                    if (optEditingId != null) TextButton(onClick = {
++                        optEditingId = null; optName = ""; optPrice = ""; optStock = ""; optFeatures = ""; optCost = ""; optCommission = ""
++                    }) { Text("Cancelar edición") }
+                     OutlinedButton(
+                         onClick = {
+-                            viewModel.addOption(optName, optPrice, optStock, optFeatures)
+-                            if (optName.isNotBlank() && PriceFormatter.parsePositiveDouble(optPrice) != null) {
+-                                optName = ""; optPrice = ""; optStock = ""; optFeatures = ""
++                            if (viewModel.addOption(optName, optPrice, optStock, optFeatures, optCost, optCommission, optEditingId)) {
++                                optEditingId = null; optName = ""; optPrice = ""; optStock = ""; optFeatures = ""; optCost = ""; optCommission = ""
+                             }
+                         },
+                         modifier = Modifier.fillMaxWidth().height(48.dp)
+                     ) {
+                         Icon(Icons.Rounded.Add, contentDescription = null)
+                         Spacer(Modifier.width(6.dp))
+-                        Text(if (uiState.modality == CommercialModality.PLANS) "Añadir plan" else "Añadir variante")
++                        Text(if (optEditingId != null) "Guardar opción" else if (uiState.modality == CommercialModality.PLANS) "Añadir plan" else "Añadir variante")
+                     }
+                 }
+             }
+diff --git a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+index 07fceb4..bad6229 100644
+--- a/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/SettingsAndGeminiScreen.kt
+@@ -173,6 +173,11 @@ fun SettingsAndGeminiScreen(
+     val context = LocalContext.current
+     val activity = context as? FragmentActivity
+     val scope = rememberCoroutineScope()
++    var showCatalogHistory by remember { mutableStateOf(false) }
++    if (showCatalogHistory) {
++        WorkspaceHistoryDialog(context, payments = false, onDismiss = { showCatalogHistory = false },
++            onRestore = { settingsViewModel.restoreCatalogSnapshot(it) })
++    }
+     val headerHazeState = rememberHazeState()
+     val density = LocalDensity.current
+     var headerHeightPx by remember { mutableIntStateOf(0) }
+@@ -508,9 +513,10 @@ fun SettingsAndGeminiScreen(
+                         ) {
+                             Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                             Spacer(Modifier.width(6.dp))
+-                            Text("Guardar")
++                            Text("Exportar")
+                         }
+                     }
++                    TextButton(onClick = { showCatalogHistory = true }) { Text("Historial y restauración") }
+                     Row(
+                         modifier = Modifier.fillMaxWidth(),
+                         horizontalArrangement = Arrangement.SpaceBetween,
+diff --git a/app/src/main/java/com/example/ui/screens/WorkspaceHistoryDialog.kt b/app/src/main/java/com/example/ui/screens/WorkspaceHistoryDialog.kt
+new file mode 100644
+index 0000000..4d38e07
+--- /dev/null
++++ b/app/src/main/java/com/example/ui/screens/WorkspaceHistoryDialog.kt
+@@ -0,0 +1,82 @@
++package com.example.ui.screens
++
++import android.content.Context
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.dp
++import com.example.data.local.WorkspaceHistory
++import com.example.data.local.PreferencesRepository
++import com.example.domain.model.SubscriptionCacheCodec
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.launch
++import org.json.JSONObject
++
++@Composable
++internal fun WorkspaceHistoryDialog(
++    context: Context, payments: Boolean, onDismiss: () -> Unit,
++    onRestore: suspend (JSONObject) -> Unit
++) {
++    val journal = remember(context) { WorkspaceHistory(context.applicationContext, PreferencesRepository(context.applicationContext)) }
++    var records by remember { mutableStateOf<List<Pair<WorkspaceHistory.Item, JSONObject>>>(emptyList()) }
++    var error by remember { mutableStateOf<String?>(null) }
++    var loading by remember { mutableStateOf(true) }
++    var target by remember { mutableStateOf<JSONObject?>(null) }
++    var busy by remember { mutableStateOf(false) }
++    val scope = rememberCoroutineScope()
++    LaunchedEffect(journal, payments) {
++        try {
++            records = journal.list().filter { if (payments) "-pago-" in it.name else "-catalogo-" in it.name }.take(100)
++                .map { it to journal.read(it) }
++                .let { rows -> if (payments) rows.distinctBy { it.second.optString("paymentId").ifBlank { it.first.name } } else rows }
++        } catch (e: CancellationException) { throw e }
++        catch (e: Exception) { error = e.message }
++        finally { loading = false }
++    }
++    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text(if (payments) "Historial de pagos" else "Historial del catálogo") },
++        text = {
++            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                if (loading) CircularProgressIndicator()
++                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
++                if (!loading && records.isEmpty()) Text("Sin registros. Vincula una carpeta de trabajo en Ajustes para guardar el historial físico.")
++                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    items(records, key = { it.first.name }) { (_, record) ->
++                        val type = record.optString("type")
++                        val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.optLong("timestamp")))
++                        Text(date, style = MaterialTheme.typography.labelMedium)
++                        if (payments) {
++                            val entry = SubscriptionCacheCodec.decode(record.optString("before"))?.first?.singleOrNull()
++                            Text("${entry?.clientName.orEmpty()} · ${entry?.service.orEmpty()}")
++                            val status = when (type) {
++                                "pago-confirmado" -> "Confirmado"
++                                "pago-pendiente" -> "Intento registrado"
++                                else -> "No confirmado"
++                            }
++                            Text("${entry?.startDateRaw.orEmpty()} → ${record.optString("after")} · $status")
++                        } else Text(record.optString("action"))
++                        if (type == "catalogo" || type == "pago-confirmado") {
++                            TextButton(enabled = !busy, onClick = { target = record }) { Text(if (payments) "Revertir pago" else "Restaurar estado anterior") }
++                        }
++                        HorizontalDivider()
++                    }
++                }
++            }
++        }, confirmButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cerrar") } })
++    target?.let { record ->
++        AlertDialog(onDismissRequest = { if (!busy) target = null }, title = { Text("Confirmar restauración") },
++            text = { Text(if (payments) "Se comprobará el estado actual de la fila antes de cambiar la fecha." else "Se reemplazará el catálogo local completo por el estado anterior. Se guardará otro snapshot antes de restaurar.") },
++            confirmButton = { TextButton(enabled = !busy, onClick = {
++                busy = true
++                scope.launch {
++                    try { onRestore(record); target = null; onDismiss() }
++                    catch (e: CancellationException) { throw e }
++                    catch (e: Exception) { error = e.message; target = null }
++                    finally { busy = false }
++                }
++            }) { Text("Restaurar") } },
++            dismissButton = { TextButton(enabled = !busy, onClick = { target = null }) { Text("Cancelar") } })
++    }
++}
+diff --git a/app/src/main/java/com/example/ui/viewmodel/CatalogViewModel.kt b/app/src/main/java/com/example/ui/viewmodel/CatalogViewModel.kt
+index 2824880..17073bf 100644
+--- a/app/src/main/java/com/example/ui/viewmodel/CatalogViewModel.kt
++++ b/app/src/main/java/com/example/ui/viewmodel/CatalogViewModel.kt
+@@ -130,13 +130,22 @@ class CatalogViewModel(
+         }
+     ) { products, groups, providers, prefs, meta ->
+         val (filter, ftsIds, viewMode, recentSuggestedIds) = meta
+-        val baseFiltered = CatalogSorter.filterAndSort(products, filter)
++        val groupIds = filter.groupId?.let { root ->
++            val ids = mutableSetOf(root)
++            while (groups.filter { it.parentId?.let(ids::contains) == true }.any { it.id !in ids }) {
++                ids.addAll(groups.filter { it.parentId?.let(ids::contains) == true }.map { it.id })
++            }
++            ids
++        }
++        val groupProducts = if (groupIds == null) products else products.filter { it.groupId?.let(groupIds::contains) == true }
++        val effectiveFilter = filter.copy(groupId = null)
++        val baseFiltered = CatalogSorter.filterAndSort(groupProducts, effectiveFilter)
+         val finalFiltered = if (filter.query.isNotBlank() && !ftsIds.isNullOrEmpty()) {
+             val existingIds = baseFiltered.mapTo(mutableSetOf()) { it.id }
+-            val extraCandidates = products.filter { it.id in ftsIds && it.id !in existingIds }
++            val extraCandidates = groupProducts.filter { it.id in ftsIds && it.id !in existingIds }
+             val extraMatchingActiveFilters = CatalogSorter.filterAndSort(
+                 extraCandidates,
+-                filter.copy(query = "")
++                effectiveFilter.copy(query = "")
+             )
+             CatalogSorter.sortProducts(baseFiltered + extraMatchingActiveFilters, filter.sortOption)
+         } else {
+@@ -158,7 +167,7 @@ class CatalogViewModel(
+             ),
+             groups = CatalogSorter.sortGroups(groups),
+             providers = providers.sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() })),
+-            availableColors = products.mapNotNull { it.detectedColorName }.distinct().sorted(),
++            availableColors = products.flatMap { it.catalogColorNames }.distinct().sorted(),
+             filter = filter,
+             searchHistory = prefs.searchHistory,
+             viewMode = viewMode
+diff --git a/app/src/main/java/com/example/ui/viewmodel/ClientsViewModel.kt b/app/src/main/java/com/example/ui/viewmodel/ClientsViewModel.kt
+index 4187e8d..beb49b5 100644
+--- a/app/src/main/java/com/example/ui/viewmodel/ClientsViewModel.kt
++++ b/app/src/main/java/com/example/ui/viewmodel/ClientsViewModel.kt
+@@ -19,8 +19,6 @@ import com.example.domain.model.ServiceCostCodec
+ import com.example.domain.model.ServiceCostDefaults
+ import com.example.domain.model.ServiceCostEntry
+ import com.example.domain.model.ServiceProductLink
+-import com.example.domain.model.ServiceProfitCalculator
+-import com.example.domain.model.ServiceProfitSummary
+ import com.example.domain.model.SubscriptionCacheCodec
+ import com.example.domain.model.SubscriptionDateParser
+ import com.example.domain.model.SubscriptionEntry
+@@ -114,14 +112,6 @@ data class ClientsUiState(
+             it.kind == SubscriptionKind.CLIENT && it.status(today) == SubscriptionStatus.DUE_SOON
+         }
+ 
+-    val profitSummary: ServiceProfitSummary
+-        get() = ServiceProfitCalculator.summarize(
+-            entries = allEntries,
+-            serviceCosts = serviceCosts,
+-            baseRateCup = baseRateCup,
+-            clientSurchargeCup = clientSurchargeCup
+-        )
+-
+     val dueAlertCount: Int
+         get() = overdueCount + dueSoonCount
+ 
+@@ -432,6 +422,11 @@ class ClientsViewModel(
+                     _uiState.update { it.copy(isUpdatingPayment = false) }
+                     return@launch
+                 }
++                val history = com.example.data.local.WorkspaceHistory(context.applicationContext, preferences)
++                val paymentId = java.util.UUID.randomUUID().toString()
++                val before = SubscriptionCacheCodec.encode(listOf(entry), System.currentTimeMillis())
++                val payload = org.json.JSONObject().put("paymentId", paymentId).put("before", before).put("after", cleanDate)
++                val logged = history.append("pago-pendiente", org.json.JSONObject(payload.toString()))
+                 var result = sheetsClient.registerPayment(token, entry, cleanDate)
+                 val firstError = result.exceptionOrNull()
+                 if (firstError is SheetsApiException && firstError.httpCode == 401) {
+@@ -441,11 +436,16 @@ class ClientsViewModel(
+                         result = sheetsClient.registerPayment(refreshed, entry, cleanDate)
+                     }
+                 }
++                if (result.isSuccess && logged) {
++                    history.append("pago-confirmado", org.json.JSONObject(payload.toString()))
++                } else if (logged) {
++                    history.append("pago-no-confirmado", org.json.JSONObject(payload.toString()))
++                }
+                 result
+                     .onSuccess {
+                         _uiState.update { it.copy(isUpdatingPayment = false) }
+                         _effects.tryEmit(
+-                            ClientsUiEffect.ShowMessage("Pago registrado para ${entry.clientName} (solo columna D).")
++                            ClientsUiEffect.ShowMessage("Pago registrado para ${entry.clientName} (solo columna D)." + if (logged) "" else " Sin historial físico: vincula una carpeta.")
+                         )
+                         refreshFromSheet(context, allowInteractivePrompt = false)
+                     }
+@@ -458,10 +458,30 @@ class ClientsViewModel(
+             } catch (e: CancellationException) {
+                 _uiState.update { it.copy(isUpdatingPayment = false) }
+                 throw e
++            } catch (e: Exception) {
++                _uiState.update { it.copy(isUpdatingPayment = false) }
++                _effects.tryEmit(ClientsUiEffect.ShowMessage("Revisa la hoja antes de reintentar: ${e.message ?: "Error de historial"}"))
++                refreshFromSheet(context, allowInteractivePrompt = false)
+             }
+         }
+     }
+ 
++    fun restorePayment(context: Context, record: org.json.JSONObject) {
++        if (record.optString("type") != "pago-confirmado") return
++        val old = SubscriptionCacheCodec.decode(record.optString("before"))?.first?.singleOrNull() ?: return
++        val current = _uiState.value.allEntries.singleOrNull {
++            it.sheetRowNumber == old.sheetRowNumber && it.clientName == old.clientName &&
++                it.service == old.service && it.phone == old.phone && it.accountEmail == old.accountEmail &&
++                SubscriptionDateParser.parseFlexibleDate(it.startDateRaw) ==
++                SubscriptionDateParser.parseFlexibleDate(record.optString("after"))
++        }
++        if (current == null) {
++            _effects.tryEmit(ClientsUiEffect.ShowMessage("El pago ya cambió. Actualiza la hoja y revisa el historial."))
++            return
++        }
++        registerPayment(context, current, old.startDateRaw)
++    }
++
+     fun addNewClient(context: Context, request: NewClientRequest, onSuccess: () -> Unit) {
+         if (_uiState.value.isAddingClient) return
+         viewModelScope.launch {
+@@ -472,6 +492,11 @@ class ClientsViewModel(
+                     _uiState.update { it.copy(isAddingClient = false) }
+                     return@launch
+                 }
++                val journal = com.example.data.local.WorkspaceHistory(context.applicationContext, preferences)
++                val payload = org.json.JSONObject().put("client", request.clientName).put("service", request.service)
++                    .put("after", request.startDateDdMmYyyy).put("amountUsd", request.amountUsd)
++                    .put("durationMonths", request.durationMonths)
++                val logged = journal.append("alta-pendiente", org.json.JSONObject(payload.toString()))
+                 var result = sheetsClient.addNewClient(token, request)
+                 val firstError = result.exceptionOrNull()
+                 if (firstError is SheetsApiException && firstError.httpCode == 401) {
+@@ -481,6 +506,11 @@ class ClientsViewModel(
+                         result = sheetsClient.addNewClient(refreshed, request)
+                     }
+                 }
++                if (logged) {
++                    val row = result.getOrNull()
++                    if (row != null) payload.put("row", row)
++                    journal.append(if (row != null) "alta-confirmada" else "alta-no-confirmada", payload)
++                }
+                 result
+                     .onSuccess { insertedRow ->
+                         _uiState.update { it.copy(isAddingClient = false) }
+@@ -499,6 +529,10 @@ class ClientsViewModel(
+             } catch (e: CancellationException) {
+                 _uiState.update { it.copy(isAddingClient = false) }
+                 throw e
++            } catch (e: Exception) {
++                _uiState.update { it.copy(isAddingClient = false) }
++                _effects.tryEmit(ClientsUiEffect.ShowMessage("Revisa la hoja antes de reintentar: ${e.message ?: "Error de historial"}"))
++                refreshFromSheet(context, allowInteractivePrompt = false)
+             }
+         }
+     }
+diff --git a/app/src/main/java/com/example/ui/viewmodel/EditorViewModel.kt b/app/src/main/java/com/example/ui/viewmodel/EditorViewModel.kt
+index 50d0919..43be24f 100644
+--- a/app/src/main/java/com/example/ui/viewmodel/EditorViewModel.kt
++++ b/app/src/main/java/com/example/ui/viewmodel/EditorViewModel.kt
+@@ -37,7 +37,7 @@ import java.util.UUID
+ 
+ data class EditorUiState(
+     val isEditingExisting: Boolean = false,
+-    val productId: String = UUID.randomUUID().toString().take(12),
++    val productId: String = UUID.randomUUID().toString().replace("-", ""),
+     val name: String = "",
+     val description: String = "",
+     val condition: ProductCondition = ProductCondition.NEW,
+@@ -55,6 +55,7 @@ data class EditorUiState(
+     val tags: List<String> = emptyList(),
+     val suggestedTags: List<String> = emptyList(),
+     val imagePaths: List<String> = emptyList(),
++    val originalImages: List<ProductImage> = emptyList(),
+     val detectedColorHex: String? = null,
+     val detectedColorName: String? = null,
+     val revision: Int = 0,
+@@ -99,7 +100,7 @@ class EditorViewModel(
+                 _state.value = EditorUiState(recoveredDraftAvailable = true)
+             } else {
+                 pendingDraft = null
+-                _state.value = EditorUiState(productId = UUID.randomUUID().toString().take(12))
++                _state.value = EditorUiState(productId = UUID.randomUUID().toString().replace("-", ""))
+             }
+         }
+     }
+@@ -108,7 +109,7 @@ class EditorViewModel(
+         cancelAiRequest(silent = true)
+         newlyAddedImagePaths.clear()
+         pendingDraft = null
+-        val newId = UUID.randomUUID().toString().take(12)
++        val newId = UUID.randomUUID().toString().replace("-", "")
+         val hasVariants = ad.variants.isNotEmpty()
+         val options = if (hasVariants) {
+             ad.variants.mapIndexed { idx, v ->
+@@ -169,6 +170,7 @@ class EditorViewModel(
+                 options = product.options,
+                 tags = product.tags,
+                 imagePaths = product.images.map { it.relativePath },
++                originalImages = product.images,
+                 detectedColorHex = product.detectedColorHex,
+                 detectedColorName = product.detectedColorName,
+                 revision = product.revision,
+@@ -196,6 +198,8 @@ class EditorViewModel(
+                 groupId = draft.groupId,
+                 selectedProviderIds = draft.selectedProviderIds,
+                 providerPriceTexts = draft.providerPriceTexts,
++                providerCostTexts = draft.providerCostTexts ?: it.providerCostTexts,
++                providerCommissionTexts = draft.providerCommissionTexts ?: it.providerCommissionTexts,
+                 options = draft.options,
+                 tags = draft.tags,
+                 imagePaths = draft.imagePaths,
+@@ -288,28 +292,38 @@ class EditorViewModel(
+         })
+     }
+ 
+-    fun addOption(name: String, priceText: String, stockText: String, featuresText: String) {
++    fun addOption(name: String, priceText: String, stockText: String, featuresText: String,
++                  costText: String = "", commissionText: String = "", editingId: String? = null): Boolean {
+         val cleanName = name.trim()
+         val parsedPrice = PriceFormatter.parsePositiveDouble(priceText)
+         if (cleanName.isBlank() || parsedPrice == null) {
+             _state.update { it.copy(errorMessage = "La opción requiere nombre y un precio válido > 0.") }
+-            return
++            return false
++        }
++        if (listOf(costText, commissionText).any { it.isNotBlank() && PriceFormatter.parseNonNegativeAmount(it) == null }) {
++            _state.update { it.copy(errorMessage = "Costo o comisión inválidos.") }
++            return false
+         }
+         val stock = stockText.trim().toIntOrNull()?.coerceAtLeast(0)
+         val features = featuresText.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
+         mutateAndScheduleDraft {
++            val previous = options.firstOrNull { it.id == editingId }
+             val newOpt = ProductOption(
+-                id = "${productId}_opt_${UUID.randomUUID().toString().take(6)}",
++                id = previous?.id ?: UUID.randomUUID().toString().replace("-", ""),
+                 productId = productId,
+                 name = cleanName,
+                 price = parsedPrice,
+                 stock = stock,
+                 features = features,
+-                sortOrder = options.size,
+-                isPlan = modality == CommercialModality.PLANS
++                sortOrder = previous?.sortOrder ?: options.size,
++                isPlan = modality == CommercialModality.PLANS,
++                costText = costText.trim(),
++                commissionText = commissionText.trim(),
++                legacyProviderId = previous?.legacyProviderId
+             )
+-            copy(options = options + newOpt, errorMessage = null)
++            copy(options = if (previous != null) options.map { if (it.id == previous.id) newOpt else it } else options + newOpt, errorMessage = null)
+         }
++        return true
+     }
+ 
+     fun updateOption(option: ProductOption) = mutateAndScheduleDraft {
+@@ -672,7 +686,7 @@ class EditorViewModel(
+                     s.providerPriceTexts.keys +
+                         s.providerCostTexts.keys +
+                         s.providerCommissionTexts.keys
+-                    ).distinct()
++                    ).distinct().filter { it in s.selectedProviderIds }
+                 val preservedPrices = allOfferProviderIds.mapNotNull { pId ->
+                     val salePrice = PriceFormatter.parsePositiveDouble(s.providerPriceTexts[pId].orEmpty()) ?: 0.0
+                     val costText = s.providerCostTexts[pId].orEmpty().trim()
+@@ -690,7 +704,7 @@ class EditorViewModel(
+                 }
+ 
+                 val id = if (s.isEditingExisting) s.productId else {
+-                    MarkdownManifestParser.slugify(s.name) + "-" + s.productId.take(6)
++                    s.productId
+                 }
+ 
+                 val product = Product(
+@@ -710,7 +724,8 @@ class EditorViewModel(
+                     },
+                     tags = s.tags,
+                     images = s.imagePaths.mapIndexed { i, path ->
+-                        ProductImage("${id}_img_$i", id, path, sortOrder = i)
++                        s.originalImages.firstOrNull { it.relativePath == path }?.copy(productId = id, sortOrder = i)
++                            ?: ProductImage(UUID.randomUUID().toString(), id, path, sortOrder = i)
+                     },
+                     detectedColorHex = s.detectedColorHex,
+                     detectedColorName = s.detectedColorName,
+@@ -758,6 +773,8 @@ class EditorViewModel(
+                         groupId = s.groupId,
+                         selectedProviderIds = s.selectedProviderIds,
+                         providerPriceTexts = s.providerPriceTexts,
++                        providerCostTexts = s.providerCostTexts,
++                        providerCommissionTexts = s.providerCommissionTexts,
+                         options = s.options,
+                         tags = s.tags,
+                         imagePaths = s.imagePaths,
+diff --git a/app/src/main/java/com/example/ui/viewmodel/ExportAndSettingsViewModel.kt b/app/src/main/java/com/example/ui/viewmodel/ExportAndSettingsViewModel.kt
+index 097d65d..b4fc774 100644
+--- a/app/src/main/java/com/example/ui/viewmodel/ExportAndSettingsViewModel.kt
++++ b/app/src/main/java/com/example/ui/viewmodel/ExportAndSettingsViewModel.kt
+@@ -124,6 +124,7 @@ class ExportAndSettingsViewModel(
+     suspend fun setDynamicColor(enabled: Boolean) = preferences.setDynamicColor(enabled)
+     suspend fun setReduceTransparency(enabled: Boolean) = preferences.setReduceTransparency(enabled)
+     suspend fun setGeminiModel(model: String) = preferences.setGeminiModel(model)
++    suspend fun restoreCatalogSnapshot(record: org.json.JSONObject) = repository.restoreCatalogSnapshot(record)
+     suspend fun setWorkspaceFolder(uri: String?, name: String?) = preferences.setWorkspaceFolder(uri, name)
+     suspend fun setGestionConfig(
+         rateUrl: String,
+diff --git a/app/src/test/java/com/example/R03RegressionTest.kt b/app/src/test/java/com/example/R03RegressionTest.kt
+new file mode 100644
+index 0000000..0580f9b
+--- /dev/null
++++ b/app/src/test/java/com/example/R03RegressionTest.kt
+@@ -0,0 +1,91 @@
++package com.example
++
++import com.example.domain.logic.MarkdownManifestParser
++import com.example.domain.model.*
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import java.time.LocalDate
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [36])
++class R03RegressionTest {
++    private val today = LocalDate.of(2026, 12, 29)
++    private fun product(name: String, cost: String): Product = Product(
++        id = name, name = name, providerPrices = listOf(ProviderPrice("p", "Proveedor", 0.0, cost))
++    )
++    private val products = listOf(
++        product("Google IA Pro", "4"), product("CapCut", "6"),
++        product("ChatGPT Plus Personal", "16"), product("ChatGPT Plus Compartido", "5"),
++        product("Netflix (1 Perfil)", "3.5"), product("Netflix Cuenta Completa", "17"),
++        product("OleadaTV", "2.5"), product("XuperTV", "2.5"), product("Canva Pro", "1.5"),
++        Product("Spotify", "Spotify", modality = CommercialModality.PLANS, options = listOf(
++            ProductOption("s1", "Spotify", "Plan individual", 7.0, costText = "5.5"),
++            ProductOption("s3", "Spotify", "Oferta 3 meses", 15.0, costText = "10"),
++            ProductOption("sf", "Spotify", "Plan Familiar (5 Perfiles)", 16.0, costText = "12")
++        ))
++    ).map { EligibleServiceProduct(it, "Cuentas y Streaming") }
++
++    private fun entry(index: Int, service: String, amount: Double, months: Int = 1) =
++        SubscriptionEntry(index + 2, "Cliente ${index % 15}", "", service, "01/12/2026",
++            "01/03/2027", amount, months, if (index % 3 == 0) "" else "cuenta-compartida", SubscriptionKind.CLIENT)
++
++    @Test fun realCase26Subscriptions() {
++        val amounts = listOf(
++            Triple("Surfshark VPN", 2.0, 1), Triple("Gemini Pro", 5.0, 1), Triple("Surfshark VPN", 6.0, 3),
++            Triple("Gemini Pro", 8.0, 1), Triple("Perfil Netflix", 5.0, 1), Triple("Gemini Pro", 8.0, 1),
++            Triple("CapCut Pro", 6.0, 1), Triple("ChatGPT Personal", 25.0, 1), Triple("OleadaTV Personal", 4.0, 1),
++            Triple("XuperTV", 4.0, 1), Triple("Spotify Perfil Premium", 8.0, 1), Triple("Spotify Perfil Premium", 16.0, 3),
++            Triple("Netflix Perfil Personal", 5.0, 1), Triple("OleadaTV Personal", 4.0, 1), Triple("Surfshark VPN (2 Perfiles)", 3.0, 1),
++            Triple("Surfshark VPN", 2.0, 1), Triple("CapCut Pro", 6.0, 1), Triple("Canva Pro", 8.0, 1),
++            Triple("Google IA Pro", 8.0, 1), Triple("Netflix Cuenta Completa", 20.0, 1), Triple("ChatGPT Compartido", 7.0, 1),
++            Triple("Surfshark VPN", 2.0, 1), Triple("CapCut Pro", 8.0, 1), Triple("Google IA Pro", 8.0, 1),
++            Triple("CapCut Pro", 8.0, 1), Triple("OleadaTV Personal", 4.0, 1)
++        )
++        val entries = amounts.mapIndexed { i, (name, amount, months) -> entry(i, name, amount, months) }
++        val result = CatalogMonthlyProfit.calculate(entries, emptyList(), products, emptyList(), today, 400.0, 20.0)
++        assertEquals(26, result.summary.totalClientsCount)
++        assertEquals(26, result.summary.matchedCostClientsCount)
++        assertEquals(175.333333, result.summary.totalRevenueUsd!!, 0.00001)
++        assertEquals(109.333333, result.summary.totalCostUsd!!, 0.00001)
++        assertEquals(66.0, result.summary.totalProfitUsd!!, 0.00001)
++        assertTrue(result.summary.missingServices.isEmpty())
++    }
++
++    @Test fun unknownAndNegativeAreNotSilentlyDiscarded() {
++        val rows = listOf(entry(0, "CapCut Pro", 3.0), entry(1, "Desconocido", 10.0))
++        val result = CatalogMonthlyProfit.calculate(rows, emptyList(), products, emptyList(), today, null, 0.0)
++        assertEquals(1, result.summary.matchedCostClientsCount)
++        assertEquals(-3.0, result.summary.totalProfitUsd!!, 0.001)
++        assertEquals(listOf("Desconocido"), result.summary.missingServices)
++        assertEquals(13.0, result.summary.totalRevenueUsd!!, 0.001)
++    }
++
++    @Test fun missingImagesAndOriginalRevisionSurviveRoundTrip() {
++        val original = """---
++            {"id":"12345678901234567890123456789012","title":"Prueba","revision":"abcdefabcdefabcdefabcdefabcdefab","updated":"2026-12-01T00:00:00Z","images":[{"src":"datos/imagenes/foto.webp","name":"original.webp"}],"colors":["red","blue"],"planMode":"profiles","plans":[{"id":"p1","name":"Sin precio","price":"","cost":"0","inStock":false}]}
++            ---
++        """.trimIndent()
++        val product = MarkdownManifestParser.parseMarkdownProduct("original.md", original)!!
++        assertEquals("original.md", MarkdownManifestParser.productFileName(product))
++        assertEquals(1, product.images.size)
++        assertEquals(1, product.options.size)
++        assertEquals(0, product.options.single().stock!!)
++        val exported = MarkdownManifestParser.toMarkdown(product)
++        assertTrue(exported.contains("abcdefabcdefabcdefabcdefabcdefab"))
++        assertTrue(exported.contains("original.webp"))
++        assertEquals(listOf("red", "blue"), MarkdownManifestParser.parseMarkdownProduct("original.md", exported)!!.colorIds)
++        assertTrue(MarkdownManifestParser.isTrashPath("datos/historial/copia/productos/x.md"))
++    }
++
++    @Test fun sourceHeadingDoesNotCreatePhantomClient() {
++        val entries = SubscriptionSheetParser.parseMatrix(listOf(
++            listOf("Gestión de subscriptores de servicios"),
++            listOf("Cliente", "", "Gemini Pro", "01/12/2026", "31/12/2026", "\$5", "1", "")
++        ))
++        assertEquals(1, entries.size)
++        assertEquals(2, entries.single().sheetRowNumber)
++    }
++}

@@ -256,14 +256,10 @@ fun ConditionPill(condition: ProductCondition, modifier: Modifier = Modifier) {
 }
 
 internal fun extractProductHighlights(product: Product): List<String> {
-    val optionFeatures = product.options
-        .flatMap { it.features }
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
     val tags = product.tags
         .map { it.trim() }
         .filter { it.isNotEmpty() }
-    return (optionFeatures + tags).distinctBy { it.lowercase() }
+    return tags.distinctBy { it.lowercase() }
 }
 
 private fun resolveProviderOffers(
@@ -549,7 +545,7 @@ fun CatalogGridCard(
             )
         }
         // 4. Proveedor chip con icono y precio
-        if (!hideInternalCosts && providerOffers.isNotEmpty()) {
+        if (providerOffers.isNotEmpty()) {
             FlowRow(
                 modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -558,9 +554,9 @@ fun CatalogGridCard(
                 providerOffers.take(2).forEach { offer ->
                     ProviderPriceChip(
                         providerName = offer.providerName,
-                        price = offer.costPrice,
+                        price = null,
                         currency = product.currency,
-                        isCost = true
+                        isCost = false
                     )
                 }
                 if (providerOffers.size > 2) {
@@ -664,7 +660,7 @@ fun CatalogListRow(
                 )
             }
             // 4. Proveedor chip con icono, costo real y conteo
-            if (!hideInternalCosts && providerOffers.isNotEmpty()) {
+            if (providerOffers.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier.optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -673,9 +669,9 @@ fun CatalogListRow(
                     providerOffers.take(2).forEach { offer ->
                         ProviderPriceChip(
                             providerName = offer.providerName,
-                            price = offer.costPrice,
+                            price = null,
                             currency = product.currency,
-                            isCost = true
+                            isCost = false
                         )
                     }
                     if (providerOffers.size > 2) {
@@ -772,7 +768,7 @@ fun CatalogCompactRow(
                 )
             }
             // 4. Proveedor chip con icono, costo real y conteo
-            if (!hideInternalCosts && firstProvider != null) {
+            if (firstProvider != null) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -782,9 +778,9 @@ fun CatalogCompactRow(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .optionalSharedPartBounds(sharedKey, "providers", sharedTransitionScope, animatedVisibilityScope),
-                        price = firstProvider.costPrice,
+                        price = null,
                         currency = product.currency,
-                        isCost = true
+                        isCost = false
                     )
                     if (providerOffers.size > 1) {
                         ProviderCountChip(text = "+${providerOffers.size - 1}")

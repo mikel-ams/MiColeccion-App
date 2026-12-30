@@ -16,8 +16,8 @@ android {
     applicationId = "com.ams.thecatalog"
     minSdk = 24
     targetSdk = 37
-    versionCode = 20
-    versionName = "2.11.0"
+    versionCode = 21
+    versionName = "2.11.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

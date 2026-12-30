@@ -121,17 +121,18 @@ class GestionSheetsClient(
                     IllegalArgumentException("Usa una fecha válida DD/MM/YYYY.")
                 )
 
-            // Verify client identity in column A before writing column D
-            val currentName = fetchSingleCellValue(accessToken, "A${entry.sheetRowNumber}")
-                .orEmpty()
-                .trim()
-            val expectedName = entry.clientName.trim()
-            if (expectedName.isNotEmpty() && currentName.isNotEmpty() &&
-                !currentName.equals(expectedName, ignoreCase = true)
-            ) {
-                return@withContext Result.failure(
-                    IllegalStateException("La fila ${entry.sheetRowNumber} cambió en la hoja. Refresca la lista e inténtalo de nuevo.")
-                )
+            val current = SubscriptionSheetParser.parseMatrix(fetchValuesMatrix(accessToken, "FORMATTED_VALUE"))
+                .singleOrNull { it.sheetRowNumber == entry.sheetRowNumber }
+            if (current == null || current.kind != entry.kind ||
+                current.clientName.trim() != entry.clientName.trim() ||
+                current.service.trim() != entry.service.trim() ||
+                current.phone.trim() != entry.phone.trim() ||
+                current.accountEmail.trim() != entry.accountEmail.trim() ||
+                SubscriptionDateParser.parseFlexibleDate(current.startDateRaw) != SubscriptionDateParser.parseFlexibleDate(entry.startDateRaw)) {
+                return@withContext Result.failure(IllegalStateException("La fila cambió; actualiza la hoja antes de registrar o revertir el pago."))
+            }
+            if (SubscriptionDateParser.parseFlexibleDate(current.startDateRaw) == SubscriptionDateParser.parseFlexibleDate(newStartDateDdMmYyyy)) {
+                return@withContext Result.failure(IllegalStateException("Esta fecha ya está registrada."))
             }
 
             putValues(

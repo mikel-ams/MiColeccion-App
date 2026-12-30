@@ -19,8 +19,6 @@ import com.example.domain.model.ServiceCostCodec
 import com.example.domain.model.ServiceCostDefaults
 import com.example.domain.model.ServiceCostEntry
 import com.example.domain.model.ServiceProductLink
-import com.example.domain.model.ServiceProfitCalculator
-import com.example.domain.model.ServiceProfitSummary
 import com.example.domain.model.SubscriptionCacheCodec
 import com.example.domain.model.SubscriptionDateParser
 import com.example.domain.model.SubscriptionEntry
@@ -113,14 +111,6 @@ data class ClientsUiState(
         get() = allEntries.count {
             it.kind == SubscriptionKind.CLIENT && it.status(today) == SubscriptionStatus.DUE_SOON
         }
-
-    val profitSummary: ServiceProfitSummary
-        get() = ServiceProfitCalculator.summarize(
-            entries = allEntries,
-            serviceCosts = serviceCosts,
-            baseRateCup = baseRateCup,
-            clientSurchargeCup = clientSurchargeCup
-        )
 
     val dueAlertCount: Int
         get() = overdueCount + dueSoonCount
@@ -432,6 +422,11 @@ class ClientsViewModel(
                     _uiState.update { it.copy(isUpdatingPayment = false) }
                     return@launch
                 }
+                val history = com.example.data.local.WorkspaceHistory(context.applicationContext, preferences)
+                val paymentId = java.util.UUID.randomUUID().toString()
+                val before = SubscriptionCacheCodec.encode(listOf(entry), System.currentTimeMillis())
+                val payload = org.json.JSONObject().put("paymentId", paymentId).put("before", before).put("after", cleanDate)
+                val logged = history.append("pago-pendiente", org.json.JSONObject(payload.toString()))
                 var result = sheetsClient.registerPayment(token, entry, cleanDate)
                 val firstError = result.exceptionOrNull()
                 if (firstError is SheetsApiException && firstError.httpCode == 401) {
@@ -441,11 +436,16 @@ class ClientsViewModel(
                         result = sheetsClient.registerPayment(refreshed, entry, cleanDate)
                     }
                 }
+                if (result.isSuccess && logged) {
+                    history.append("pago-confirmado", org.json.JSONObject(payload.toString()))
+                } else if (logged) {
+                    history.append("pago-no-confirmado", org.json.JSONObject(payload.toString()))
+                }
                 result
                     .onSuccess {
                         _uiState.update { it.copy(isUpdatingPayment = false) }
                         _effects.tryEmit(
-                            ClientsUiEffect.ShowMessage("Pago registrado para ${entry.clientName} (solo columna D).")
+                            ClientsUiEffect.ShowMessage("Pago registrado para ${entry.clientName} (solo columna D)." + if (logged) "" else " Sin historial físico: vincula una carpeta.")
                         )
                         refreshFromSheet(context, allowInteractivePrompt = false)
                     }
@@ -458,8 +458,28 @@ class ClientsViewModel(
             } catch (e: CancellationException) {
                 _uiState.update { it.copy(isUpdatingPayment = false) }
                 throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isUpdatingPayment = false) }
+                _effects.tryEmit(ClientsUiEffect.ShowMessage("Revisa la hoja antes de reintentar: ${e.message ?: "Error de historial"}"))
+                refreshFromSheet(context, allowInteractivePrompt = false)
             }
         }
+    }
+
+    fun restorePayment(context: Context, record: org.json.JSONObject) {
+        if (record.optString("type") != "pago-confirmado") return
+        val old = SubscriptionCacheCodec.decode(record.optString("before"))?.first?.singleOrNull() ?: return
+        val current = _uiState.value.allEntries.singleOrNull {
+            it.sheetRowNumber == old.sheetRowNumber && it.clientName == old.clientName &&
+                it.service == old.service && it.phone == old.phone && it.accountEmail == old.accountEmail &&
+                SubscriptionDateParser.parseFlexibleDate(it.startDateRaw) ==
+                SubscriptionDateParser.parseFlexibleDate(record.optString("after"))
+        }
+        if (current == null) {
+            _effects.tryEmit(ClientsUiEffect.ShowMessage("El pago ya cambió. Actualiza la hoja y revisa el historial."))
+            return
+        }
+        registerPayment(context, current, old.startDateRaw)
     }
 
     fun addNewClient(context: Context, request: NewClientRequest, onSuccess: () -> Unit) {
@@ -472,6 +492,11 @@ class ClientsViewModel(
                     _uiState.update { it.copy(isAddingClient = false) }
                     return@launch
                 }
+                val journal = com.example.data.local.WorkspaceHistory(context.applicationContext, preferences)
+                val payload = org.json.JSONObject().put("client", request.clientName).put("service", request.service)
+                    .put("after", request.startDateDdMmYyyy).put("amountUsd", request.amountUsd)
+                    .put("durationMonths", request.durationMonths)
+                val logged = journal.append("alta-pendiente", org.json.JSONObject(payload.toString()))
                 var result = sheetsClient.addNewClient(token, request)
                 val firstError = result.exceptionOrNull()
                 if (firstError is SheetsApiException && firstError.httpCode == 401) {
@@ -480,6 +505,11 @@ class ClientsViewModel(
                     if (refreshed != null) {
                         result = sheetsClient.addNewClient(refreshed, request)
                     }
+                }
+                if (logged) {
+                    val row = result.getOrNull()
+                    if (row != null) payload.put("row", row)
+                    journal.append(if (row != null) "alta-confirmada" else "alta-no-confirmada", payload)
                 }
                 result
                     .onSuccess { insertedRow ->
@@ -499,6 +529,10 @@ class ClientsViewModel(
             } catch (e: CancellationException) {
                 _uiState.update { it.copy(isAddingClient = false) }
                 throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isAddingClient = false) }
+                _effects.tryEmit(ClientsUiEffect.ShowMessage("Revisa la hoja antes de reintentar: ${e.message ?: "Error de historial"}"))
+                refreshFromSheet(context, allowInteractivePrompt = false)
             }
         }
     }

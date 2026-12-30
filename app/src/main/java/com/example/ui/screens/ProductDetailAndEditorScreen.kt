@@ -702,6 +702,9 @@ fun ProductEditorScreen(
     var selectedImageIndex by remember { mutableIntStateOf(0) }
     var editingImagePath by remember { mutableStateOf<String?>(null) }
 
+    var optEditingId by remember { mutableStateOf<String?>(null) }
+    var optCost by remember { mutableStateOf("") }
+    var optCommission by remember { mutableStateOf("") }
     var optName by remember { mutableStateOf("") }
     var optPrice by remember { mutableStateOf("") }
     var optStock by remember { mutableStateOf("") }
@@ -1312,6 +1315,15 @@ fun ProductEditorScreen(
                                         Text(opt.features.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
+                                IconButton(onClick = {
+                                    optEditingId = opt.id
+                                    optName = opt.name
+                                    optPrice = PriceFormatter.formatInput(opt.price)
+                                    optStock = opt.stock?.toString().orEmpty()
+                                    optFeatures = opt.features.joinToString(", ")
+                                    optCost = opt.costText
+                                    optCommission = opt.commissionText
+                                }) { Icon(Icons.Rounded.Edit, contentDescription = "Editar opción") }
                                 IconButton(onClick = { viewModel.removeOption(opt.id) }) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Eliminar opción", tint = MaterialTheme.colorScheme.error)
                                 }
@@ -1355,18 +1367,26 @@ fun ProductEditorScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(optCost, { optCost = it }, label = { Text("Costo proveedor") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                        OutlinedTextField(optCommission, { optCommission = it }, label = { Text("Comisión") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                    }
+                    if (optEditingId != null) TextButton(onClick = {
+                        optEditingId = null; optName = ""; optPrice = ""; optStock = ""; optFeatures = ""; optCost = ""; optCommission = ""
+                    }) { Text("Cancelar edición") }
                     OutlinedButton(
                         onClick = {
-                            viewModel.addOption(optName, optPrice, optStock, optFeatures)
-                            if (optName.isNotBlank() && PriceFormatter.parsePositiveDouble(optPrice) != null) {
-                                optName = ""; optPrice = ""; optStock = ""; optFeatures = ""
+                            if (viewModel.addOption(optName, optPrice, optStock, optFeatures, optCost, optCommission, optEditingId)) {
+                                optEditingId = null; optName = ""; optPrice = ""; optStock = ""; optFeatures = ""; optCost = ""; optCommission = ""
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text(if (uiState.modality == CommercialModality.PLANS) "Añadir plan" else "Añadir variante")
+                        Text(if (optEditingId != null) "Guardar opción" else if (uiState.modality == CommercialModality.PLANS) "Añadir plan" else "Añadir variante")
                     }
                 }
             }

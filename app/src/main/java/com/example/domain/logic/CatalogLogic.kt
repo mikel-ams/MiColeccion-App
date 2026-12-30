@@ -136,7 +136,7 @@ object ProviderPricingResolver {
             }.trim().ifBlank { pp.providerId.ifBlank { "Proveedor" } }
             val offerSale = pp.price.takeIf { it.isFinite() && it > 0.0 }
             val effectiveSale = offerSale ?: fallbackSale
-            val cost = PriceFormatter.parsePositiveDouble(pp.costText)
+            val cost = PriceFormatter.parseNonNegativeAmount(pp.costText)
             val savedCommission = PriceFormatter.parseNonNegativeAmount(pp.commissionText)
             val (profit, source) = computeProfit(effectiveSale, cost, savedCommission)
             result.add(
@@ -182,7 +182,7 @@ object ProviderPricingResolver {
 
     fun resolveOptionPricing(option: ProductOption): ResolvedOptionPricing {
         val sale = option.price.takeIf { it.isFinite() && it > 0.0 }
-        val cost = PriceFormatter.parsePositiveDouble(option.costText)
+        val cost = PriceFormatter.parseNonNegativeAmount(option.costText)
         val commission = PriceFormatter.parseNonNegativeAmount(option.commissionText)
         val (profit, source) = computeProfit(sale, cost, commission)
         return ResolvedOptionPricing(
@@ -199,7 +199,7 @@ object ProviderPricingResolver {
         baseRateCup: Double?
     ): Double? {
         if (provider == null) return null
-        val rawCost = PriceFormatter.parsePositiveDouble(provider.costText) ?: return null
+        val rawCost = PriceFormatter.parseNonNegativeAmount(provider.costText) ?: return null
         return convertToUsd(rawCost, productCurrency, baseRateCup)
     }
 
@@ -287,7 +287,7 @@ object CatalogSorter {
             val matchesAvailability = filter.availability == null || product.availability == filter.availability
             val matchesModality = filter.modality == null || product.modality == filter.modality
             val matchesColor = filter.colorName == null ||
-                product.detectedColorName.equals(filter.colorName, ignoreCase = true)
+                product.catalogColorNames.any { it.equals(filter.colorName, ignoreCase = true) }
 
             matchesQuery && matchesGroup && matchesProvider && matchesAvailability && matchesModality && matchesColor
         }

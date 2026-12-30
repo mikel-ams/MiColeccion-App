@@ -130,13 +130,22 @@ class CatalogViewModel(
         }
     ) { products, groups, providers, prefs, meta ->
         val (filter, ftsIds, viewMode, recentSuggestedIds) = meta
-        val baseFiltered = CatalogSorter.filterAndSort(products, filter)
+        val groupIds = filter.groupId?.let { root ->
+            val ids = mutableSetOf(root)
+            while (groups.filter { it.parentId?.let(ids::contains) == true }.any { it.id !in ids }) {
+                ids.addAll(groups.filter { it.parentId?.let(ids::contains) == true }.map { it.id })
+            }
+            ids
+        }
+        val groupProducts = if (groupIds == null) products else products.filter { it.groupId?.let(groupIds::contains) == true }
+        val effectiveFilter = filter.copy(groupId = null)
+        val baseFiltered = CatalogSorter.filterAndSort(groupProducts, effectiveFilter)
         val finalFiltered = if (filter.query.isNotBlank() && !ftsIds.isNullOrEmpty()) {
             val existingIds = baseFiltered.mapTo(mutableSetOf()) { it.id }
-            val extraCandidates = products.filter { it.id in ftsIds && it.id !in existingIds }
+            val extraCandidates = groupProducts.filter { it.id in ftsIds && it.id !in existingIds }
             val extraMatchingActiveFilters = CatalogSorter.filterAndSort(
                 extraCandidates,
-                filter.copy(query = "")
+                effectiveFilter.copy(query = "")
             )
             CatalogSorter.sortProducts(baseFiltered + extraMatchingActiveFilters, filter.sortOption)
         } else {
@@ -158,7 +167,7 @@ class CatalogViewModel(
             ),
             groups = CatalogSorter.sortGroups(groups),
             providers = providers.sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() })),
-            availableColors = products.mapNotNull { it.detectedColorName }.distinct().sorted(),
+            availableColors = products.flatMap { it.catalogColorNames }.distinct().sorted(),
             filter = filter,
             searchHistory = prefs.searchHistory,
             viewMode = viewMode

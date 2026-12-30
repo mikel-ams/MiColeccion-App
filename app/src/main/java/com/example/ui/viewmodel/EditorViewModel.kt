@@ -37,7 +37,7 @@ import java.util.UUID
 
 data class EditorUiState(
     val isEditingExisting: Boolean = false,
-    val productId: String = UUID.randomUUID().toString().take(12),
+    val productId: String = UUID.randomUUID().toString().replace("-", ""),
     val name: String = "",
     val description: String = "",
     val condition: ProductCondition = ProductCondition.NEW,
@@ -55,6 +55,7 @@ data class EditorUiState(
     val tags: List<String> = emptyList(),
     val suggestedTags: List<String> = emptyList(),
     val imagePaths: List<String> = emptyList(),
+    val originalImages: List<ProductImage> = emptyList(),
     val detectedColorHex: String? = null,
     val detectedColorName: String? = null,
     val revision: Int = 0,
@@ -99,7 +100,7 @@ class EditorViewModel(
                 _state.value = EditorUiState(recoveredDraftAvailable = true)
             } else {
                 pendingDraft = null
-                _state.value = EditorUiState(productId = UUID.randomUUID().toString().take(12))
+                _state.value = EditorUiState(productId = UUID.randomUUID().toString().replace("-", ""))
             }
         }
     }
@@ -108,7 +109,7 @@ class EditorViewModel(
         cancelAiRequest(silent = true)
         newlyAddedImagePaths.clear()
         pendingDraft = null
-        val newId = UUID.randomUUID().toString().take(12)
+        val newId = UUID.randomUUID().toString().replace("-", "")
         val hasVariants = ad.variants.isNotEmpty()
         val options = if (hasVariants) {
             ad.variants.mapIndexed { idx, v ->
@@ -169,6 +170,7 @@ class EditorViewModel(
                 options = product.options,
                 tags = product.tags,
                 imagePaths = product.images.map { it.relativePath },
+                originalImages = product.images,
                 detectedColorHex = product.detectedColorHex,
                 detectedColorName = product.detectedColorName,
                 revision = product.revision,
@@ -196,6 +198,8 @@ class EditorViewModel(
                 groupId = draft.groupId,
                 selectedProviderIds = draft.selectedProviderIds,
                 providerPriceTexts = draft.providerPriceTexts,
+                providerCostTexts = draft.providerCostTexts ?: it.providerCostTexts,
+                providerCommissionTexts = draft.providerCommissionTexts ?: it.providerCommissionTexts,
                 options = draft.options,
                 tags = draft.tags,
                 imagePaths = draft.imagePaths,
@@ -288,28 +292,38 @@ class EditorViewModel(
         })
     }
 
-    fun addOption(name: String, priceText: String, stockText: String, featuresText: String) {
+    fun addOption(name: String, priceText: String, stockText: String, featuresText: String,
+                  costText: String = "", commissionText: String = "", editingId: String? = null): Boolean {
         val cleanName = name.trim()
         val parsedPrice = PriceFormatter.parsePositiveDouble(priceText)
         if (cleanName.isBlank() || parsedPrice == null) {
             _state.update { it.copy(errorMessage = "La opción requiere nombre y un precio válido > 0.") }
-            return
+            return false
+        }
+        if (listOf(costText, commissionText).any { it.isNotBlank() && PriceFormatter.parseNonNegativeAmount(it) == null }) {
+            _state.update { it.copy(errorMessage = "Costo o comisión inválidos.") }
+            return false
         }
         val stock = stockText.trim().toIntOrNull()?.coerceAtLeast(0)
         val features = featuresText.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
         mutateAndScheduleDraft {
+            val previous = options.firstOrNull { it.id == editingId }
             val newOpt = ProductOption(
-                id = "${productId}_opt_${UUID.randomUUID().toString().take(6)}",
+                id = previous?.id ?: UUID.randomUUID().toString().replace("-", ""),
                 productId = productId,
                 name = cleanName,
                 price = parsedPrice,
                 stock = stock,
                 features = features,
-                sortOrder = options.size,
-                isPlan = modality == CommercialModality.PLANS
+                sortOrder = previous?.sortOrder ?: options.size,
+                isPlan = modality == CommercialModality.PLANS,
+                costText = costText.trim(),
+                commissionText = commissionText.trim(),
+                legacyProviderId = previous?.legacyProviderId
             )
-            copy(options = options + newOpt, errorMessage = null)
+            copy(options = if (previous != null) options.map { if (it.id == previous.id) newOpt else it } else options + newOpt, errorMessage = null)
         }
+        return true
     }
 
     fun updateOption(option: ProductOption) = mutateAndScheduleDraft {
@@ -672,7 +686,7 @@ class EditorViewModel(
                     s.providerPriceTexts.keys +
                         s.providerCostTexts.keys +
                         s.providerCommissionTexts.keys
-                    ).distinct()
+                    ).distinct().filter { it in s.selectedProviderIds }
                 val preservedPrices = allOfferProviderIds.mapNotNull { pId ->
                     val salePrice = PriceFormatter.parsePositiveDouble(s.providerPriceTexts[pId].orEmpty()) ?: 0.0
                     val costText = s.providerCostTexts[pId].orEmpty().trim()
@@ -690,7 +704,7 @@ class EditorViewModel(
                 }
 
                 val id = if (s.isEditingExisting) s.productId else {
-                    MarkdownManifestParser.slugify(s.name) + "-" + s.productId.take(6)
+                    s.productId
                 }
 
                 val product = Product(
@@ -710,7 +724,8 @@ class EditorViewModel(
                     },
                     tags = s.tags,
                     images = s.imagePaths.mapIndexed { i, path ->
-                        ProductImage("${id}_img_$i", id, path, sortOrder = i)
+                        s.originalImages.firstOrNull { it.relativePath == path }?.copy(productId = id, sortOrder = i)
+                            ?: ProductImage(UUID.randomUUID().toString(), id, path, sortOrder = i)
                     },
                     detectedColorHex = s.detectedColorHex,
                     detectedColorName = s.detectedColorName,
@@ -758,6 +773,8 @@ class EditorViewModel(
                         groupId = s.groupId,
                         selectedProviderIds = s.selectedProviderIds,
                         providerPriceTexts = s.providerPriceTexts,
+                        providerCostTexts = s.providerCostTexts,
+                        providerCommissionTexts = s.providerCommissionTexts,
                         options = s.options,
                         tags = s.tags,
                         imagePaths = s.imagePaths,

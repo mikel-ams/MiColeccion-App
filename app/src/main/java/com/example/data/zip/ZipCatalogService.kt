@@ -292,13 +292,17 @@ class ZipCatalogService(
                 ajustesJson = ajustesJson
             )
             warnings.addAll(bundle.warnings)
+            require(bundle.products.size >= markdownFiles.size && bundle.warnings.none { it.startsWith("No se pudo interpretar") }) {
+                "El ZIP contiene fichas ilegibles o duplicadas. No se modificó el catálogo."
+            }
 
             val remappedProducts = bundle.products.map { prod ->
-                val mappedImages = prod.images.mapIndexedNotNull { idx, img ->
+                val mappedImages = prod.images.mapIndexed { idx, img ->
                     val baseKey = img.relativePath.substringAfterLast('/').lowercase(Locale.ROOT)
                     val resolved = savedImageByBase[baseKey] ?: img.relativePath.substringAfterLast('/')
                     val localFile = mediaStorage.resolveSafeMediaFile(resolved)
-                    if (localFile != null && localFile.exists()) {
+                    if (localFile == null || !localFile.exists()) warnings.add("Imagen ausente: $resolved")
+                    run {
                         ProductImage(
                             id = img.id.ifBlank { "${prod.id}_img_$idx" },
                             productId = prod.id,
@@ -306,7 +310,7 @@ class ZipCatalogService(
                             linkedOptionId = img.linkedOptionId,
                             sortOrder = idx
                         )
-                    } else null
+                    }
                 }
                 prod.copy(images = mappedImages)
             }
@@ -320,6 +324,10 @@ class ZipCatalogService(
                 mode = mode
             )
             dbCommitted = true
+            com.example.data.local.SourceCatalogConfig(context).save(
+                "colores.json" to coloresJson, "etiquetas.json" to etiquetasJson,
+                "orden-productos.json" to ordenProductosJson, "ajustes.json" to ajustesJson
+            )
 
             onProgress(1f, "Importación completada.")
             ZipImportReport(
@@ -353,6 +361,7 @@ class ZipCatalogService(
             val groups = repository.getAllGroupsSnapshot()
             val providers = repository.getAllProvidersSnapshot()
 
+            val sourceConfig = com.example.data.local.SourceCatalogConfig(context)
             val outStream = context.contentResolver.openOutputStream(outputUri)
                 ?: throw IllegalStateException("No se pudo crear el archivo de respaldo.")
 
@@ -362,14 +371,14 @@ class ZipCatalogService(
                     writeZipText(zos, "datos/config/manifest.json", MarkdownManifestParser.toManifestJson(products, groups, providers))
                     writeZipText(zos, "datos/config/grupos.json", MarkdownManifestParser.toGroupsJson(groups))
                     writeZipText(zos, "datos/config/proveedores.json", MarkdownManifestParser.toProvidersJson(providers))
-                    writeZipText(zos, "datos/config/colores.json", MarkdownManifestParser.toColorsJson(products))
-                    writeZipText(zos, "datos/config/etiquetas.json", MarkdownManifestParser.toTagsJson(products))
-                    writeZipText(zos, "datos/config/orden-productos.json", MarkdownManifestParser.toProductOrderJson(products))
-                    writeZipText(zos, "datos/config/ajustes.json", MarkdownManifestParser.toSettingsJson())
+                    writeZipText(zos, "datos/config/colores.json", sourceConfig.merge("colores.json", MarkdownManifestParser.toColorsJson(products)))
+                    writeZipText(zos, "datos/config/etiquetas.json", sourceConfig.merge("etiquetas.json", MarkdownManifestParser.toTagsJson(products)))
+                    writeZipText(zos, "datos/config/orden-productos.json", sourceConfig.merge("orden-productos.json", MarkdownManifestParser.toProductOrderJson(products)))
+                    writeZipText(zos, "datos/config/ajustes.json", sourceConfig.merge("ajustes.json", MarkdownManifestParser.toSettingsJson()))
 
                     products.forEachIndexed { idx, prod ->
                         currentCoroutineContext().ensureActive()
-                        val mdName = "datos/productos/${MarkdownManifestParser.slugify(prod.name)}-${prod.id.take(8)}.md"
+                        val mdName = "datos/productos/${MarkdownManifestParser.productFileName(prod)}"
                         writeZipText(zos, mdName, MarkdownManifestParser.toMarkdown(prod))
                         if (products.isNotEmpty() && (idx % 10 == 0 || idx == products.lastIndex)) {
                             onProgress(0.22f + 0.38f * ((idx + 1f) / products.size), "Exportando ${prod.name}…")

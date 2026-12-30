@@ -173,6 +173,11 @@ fun SettingsAndGeminiScreen(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val scope = rememberCoroutineScope()
+    var showCatalogHistory by remember { mutableStateOf(false) }
+    if (showCatalogHistory) {
+        WorkspaceHistoryDialog(context, payments = false, onDismiss = { showCatalogHistory = false },
+            onRestore = { settingsViewModel.restoreCatalogSnapshot(it) })
+    }
     val headerHazeState = rememberHazeState()
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
@@ -508,9 +513,10 @@ fun SettingsAndGeminiScreen(
                         ) {
                             Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Guardar")
+                            Text("Exportar")
                         }
                     }
+                    TextButton(onClick = { showCatalogHistory = true }) { Text("Historial y restauración") }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

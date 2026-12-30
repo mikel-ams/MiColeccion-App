@@ -146,15 +146,22 @@ data class Product(
      */
     val displayPrice: Double?
         get() = when (modality) {
-            CommercialModality.SINGLE_PRICE -> primaryPrice
+            CommercialModality.SINGLE_PRICE -> (providerPrices.map { it.price } + listOfNotNull(primaryPrice)).filter { it.isFinite() && it > 0 }.maxOrNull()
             CommercialModality.VARIANTS, CommercialModality.PLANS -> {
-                options.filter { it.price > 0.0 }.minOfOrNull { it.price } ?: primaryPrice
+                options.filter { it.price > 0.0 && it.stock != 0 }.minOfOrNull { it.price } ?: options.filter { it.price > 0.0 }.minOfOrNull { it.price } ?: primaryPrice
             }
         }
 
     val hasMultiplePrices: Boolean
         get() = modality != CommercialModality.SINGLE_PRICE &&
-            options.map { it.price }.distinct().size > 1
+            options.size > 1
+
+    val catalogColorNames: List<String>
+        get() {
+            val stored = runCatching { org.json.JSONObject(legacyMetaJson).optJSONObject("_androidColors") }.getOrNull()
+            return (listOfNotNull(detectedColorName) + colorIds.map { stored?.optString(it)?.takeIf { n -> n.isNotBlank() } ?: it })
+                .distinct()
+        }
 
     val coverImagePath: String?
         get() = images.minByOrNull { it.sortOrder }?.relativePath
@@ -255,5 +262,7 @@ data class EditorDraft(
     val imagePaths: List<String>,
     val detectedColorHex: String?,
     val detectedColorName: String?,
-    val savedAt: Long = System.currentTimeMillis()
+    val savedAt: Long = System.currentTimeMillis(),
+    val providerCostTexts: Map<String, String>? = null,
+    val providerCommissionTexts: Map<String, String>? = null
 )

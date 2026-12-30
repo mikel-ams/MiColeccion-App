@@ -330,6 +330,8 @@ class PreferencesRepository(private val context: Context) {
             val ppObj = JSONObject()
             draft.providerPriceTexts.forEach { (k, v) -> ppObj.put(k, v) }
             put("providerPriceTexts", ppObj)
+            draft.providerCostTexts?.let { put("providerCostTexts", JSONObject(it)) }
+            draft.providerCommissionTexts?.let { put("providerCommissionTexts", JSONObject(it)) }
             val optArr = JSONArray()
             draft.options.forEach { opt ->
                 optArr.put(JSONObject().apply {
@@ -341,6 +343,9 @@ class PreferencesRepository(private val context: Context) {
                     put("features", JSONArray(opt.features))
                     put("sortOrder", opt.sortOrder)
                     put("isPlan", opt.isPlan)
+                    put("costText", opt.costText)
+                    put("commissionText", opt.commissionText)
+                    opt.legacyProviderId?.let { put("legacyProviderId", it) }
                 })
             }
             put("options", optArr)
@@ -380,7 +385,10 @@ class PreferencesRepository(private val context: Context) {
                         stock = if (o.has("stock") && !o.isNull("stock")) o.optInt("stock") else null,
                         features = feats,
                         sortOrder = o.optInt("sortOrder", i),
-                        isPlan = o.optBoolean("isPlan", false)
+                        isPlan = o.optBoolean("isPlan", false),
+                        costText = o.optString("costText"),
+                        commissionText = o.optString("commissionText"),
+                        legacyProviderId = o.optString("legacyProviderId").takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -397,6 +405,8 @@ class PreferencesRepository(private val context: Context) {
             groupId = obj.optString("groupId").takeIf { it.isNotBlank() },
             selectedProviderIds = parseStringList(obj.optJSONArray("selectedProviderIds")?.toString()),
             providerPriceTexts = ppMap,
+            providerCostTexts = obj.optJSONObject("providerCostTexts")?.let { map -> map.keys().asSequence().associateWith { map.optString(it) } },
+            providerCommissionTexts = obj.optJSONObject("providerCommissionTexts")?.let { map -> map.keys().asSequence().associateWith { map.optString(it) } },
             options = opts,
             tags = parseStringList(obj.optJSONArray("tags")?.toString()),
             imagePaths = parseStringList(obj.optJSONArray("imagePaths")?.toString()),

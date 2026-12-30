@@ -124,6 +124,7 @@ class ExportAndSettingsViewModel(
     suspend fun setDynamicColor(enabled: Boolean) = preferences.setDynamicColor(enabled)
     suspend fun setReduceTransparency(enabled: Boolean) = preferences.setReduceTransparency(enabled)
     suspend fun setGeminiModel(model: String) = preferences.setGeminiModel(model)
+    suspend fun restoreCatalogSnapshot(record: org.json.JSONObject) = repository.restoreCatalogSnapshot(record)
     suspend fun setWorkspaceFolder(uri: String?, name: String?) = preferences.setWorkspaceFolder(uri, name)
     suspend fun setGestionConfig(
         rateUrl: String,
