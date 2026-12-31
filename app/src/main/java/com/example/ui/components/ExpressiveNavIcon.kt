@@ -102,7 +102,7 @@ fun ExpressiveNavIcon(
         if (selected && !reduceMotion) {
             // Repeat only on selection or an explicit tap of the selected tab.
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(VisualPrefs.ms(640), easing = LinearEasing))
+            progress.animateTo(1f, tween(VisualPrefs.ms(540), easing = LinearEasing))
         } else {
             progress.snapTo(1f)
         }
@@ -117,10 +117,10 @@ fun ExpressiveNavIcon(
             val pulse = kotlin.math.sin(fraction * Math.PI).toFloat()
             val center = Offset(12f, 12f)
             when (drawable) {
-                R.drawable.nav_settings -> rotate(42f * pulse, center)
-                R.drawable.nav_library_big -> rotate(-10f * pulse, Offset(12f, 20f))
-                R.drawable.nav_file_archive -> scale(1f + .08f * pulse, 1f - .15f * pulse, center)
-                R.drawable.nav_users -> scale(1f + .12f * pulse, 1f + .12f * pulse, center)
+                R.drawable.nav_settings -> rotate(26f * pulse, center)
+                R.drawable.nav_library_big -> rotate(-6f * pulse, Offset(12f, 20f))
+                R.drawable.nav_file_archive -> scale(1f + 0.05f * pulse, 1f - 0.08f * pulse, center)
+                R.drawable.nav_users -> scale(1f + 0.07f * pulse, 1f + 0.07f * pulse, center)
             }
         }) {
             val stroke = Stroke(width = pressStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)

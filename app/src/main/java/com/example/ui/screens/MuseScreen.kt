@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.expressivePolygonShape
 import com.example.ui.components.rangeSelect
+import com.example.ui.components.viewportMorphCard
 import com.example.ui.components.selectionPulse
 
 import androidx.compose.animation.AnimatedContent
@@ -145,8 +147,7 @@ fun MuseScreen(
     uiState: MuseUiState,
     history: List<MuseExportRecord>,
     viewModel: ZipAndMuseViewModel,
-    mediaStorage: MediaStorageManager,
-    onOpenDrawer: () -> Unit
+    mediaStorage: MediaStorageManager
 ) {
     var activeTab by remember { mutableStateOf(MuseTab.BUILDER) }
     val glass = LocalGlassSettings.current
@@ -398,24 +399,34 @@ fun MuseScreen(
                         }
                     } else {
                         items(filteredHistory, key = { it.id }) { record ->
-                            MuseHistoryCard(
-                                record = record,
-                                dateText = fmt.format(Date(record.createdAt)),
-                                deliveredDateText = record.deliveredAt?.let { fmt.format(Date(it)) },
-                                organicShape = organicShape,
-                                onToggleDelivered = {
-                                    viewModel.markMuseDelivered(record.id, !record.isDelivered)
-                                },
-                                onToggleArchived = {
-                                    viewModel.setMuseArchived(record.id, !record.isArchived)
-                                },
-                                onShare = { viewModel.reshareFromHistory(record, products) },
-                                onDuplicate = {
-                                    viewModel.duplicateFromHistory(record, products)
-                                    activeTab = MuseTab.BUILDER
-                                },
-                                onDelete = { viewModel.deleteMuseHistory(record.id) }
-                            )
+                            val badgeIndex = remember(record.id) { record.id.hashCode() }
+                            Box(
+                                modifier = Modifier.viewportMorphCard(
+                                    listState = historyListState,
+                                    itemKey = record.id,
+                                    intensity = 0.85f,
+                                    tiltEnabled = true
+                                )
+                            ) {
+                                MuseHistoryCard(
+                                    record = record,
+                                    dateText = fmt.format(Date(record.createdAt)),
+                                    deliveredDateText = record.deliveredAt?.let { fmt.format(Date(it)) },
+                                    organicShape = expressivePolygonShape(badgeIndex),
+                                    onToggleDelivered = {
+                                        viewModel.markMuseDelivered(record.id, !record.isDelivered)
+                                    },
+                                    onToggleArchived = {
+                                        viewModel.setMuseArchived(record.id, !record.isArchived)
+                                    },
+                                    onShare = { viewModel.reshareFromHistory(record, products) },
+                                    onDuplicate = {
+                                        viewModel.duplicateFromHistory(record, products)
+                                        activeTab = MuseTab.BUILDER
+                                    },
+                                    onDelete = { viewModel.deleteMuseHistory(record.id) }
+                                )
+                            }
                         }
                     }
                 }
@@ -432,13 +443,10 @@ fun MuseScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = onOpenDrawer) {
-                    Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Zips",

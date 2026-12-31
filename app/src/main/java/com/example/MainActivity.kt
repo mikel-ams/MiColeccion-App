@@ -73,22 +73,15 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import com.example.ui.components.ExpressiveAlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallExtendedFloatingActionButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDrawerState
 import com.example.domain.model.ZipImportMode
 import com.example.ui.components.AnimatedCatalogNavIcon
 import com.example.ui.components.AnimatedClientsNavIcon
@@ -243,7 +236,6 @@ private fun MiColeccionRoot(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     var activeTab by remember { mutableStateOf(MainTab.CATALOG) }
     LaunchedEffect(openClientsTrigger) {
@@ -259,8 +251,6 @@ private fun MiColeccionRoot(
     var isClientsSearchOpen by remember { mutableStateOf(false) }
     val isAnySearchOpen = isCatalogSearchOpen || isClientsSearchOpen
     var pendingFolderSyncUri by remember { mutableStateOf<Uri?>(null) }
-    var groupsExpanded by remember { mutableStateOf(false) }
-    var providersExpanded by remember { mutableStateOf(false) }
 
     val hazeState = rememberHazeState()
     val catalogListState = rememberLazyListState()
@@ -406,221 +396,23 @@ private fun MiColeccionRoot(
         themeMode = prefs.themeMode,
         accentVariant = prefs.accentVariant,
         dynamicColor = prefs.dynamicColor,
-        reduceTransparency = prefs.reduceTransparency
+        reduceTransparency = prefs.reduceTransparency,
+        glassProfile = prefs.glassProfile,
+        animationSpeed = prefs.animationSpeed,
+        reduceMotionPreference = prefs.reduceMotion,
+        hapticsEnabled = prefs.hapticsEnabled,
+        hiddenHomeSections = prefs.hiddenHomeSections
     ) {
-        val isLightDrawer = prefs.themeMode == com.example.ui.theme.ThemeMode.LIGHT ||
-            (prefs.themeMode == com.example.ui.theme.ThemeMode.SYSTEM && !androidx.compose.foundation.isSystemInDarkTheme())
-        val drawerBaseColor = MaterialTheme.colorScheme.surface
-        val drawerAmberTint = drawerBaseColor.copy(alpha = FrostedBlurTokens.drawerTintAlpha())
         val bottomBlurRegistry = remember { BottomBlurRegistry() }
-        val drawerGlass = com.example.ui.theme.LocalGlassSettings.current
-        val drawerBlur = drawerGlass.useGlassEffect && !drawerGlass.reduceTransparency
-        val drawerHazeStyle = remember(drawerBaseColor, drawerAmberTint, isLightDrawer, drawerBlur) {
-            HazeBlurStyle {
-                blurEnabled(drawerBlur)
-                blurRadius(FrostedBlurTokens.DrawerBlurRadius)
-                backgroundColor(drawerBaseColor)
-                colorEffects(listOf(HazeColorEffect.tint(drawerAmberTint)))
-                fallbackColorEffect(HazeColorEffect.tint(drawerBaseColor.copy(alpha = 0.95f)))
-                noiseFactor(FrostedBlurTokens.noiseFactor(!isLightDrawer))
+        val saveBrandIconOverride: (String, String?) -> Unit = remember(scope, container) {
+            { key, slug ->
+                scope.launch { container.preferencesRepository.setServiceIconOverride(key, slug) }
             }
         }
-        CompositionLocalProvider(LocalBottomBlurRegistry provides bottomBlurRegistry) {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            gesturesEnabled = subRoute is SubRoute.None && !isAnySearchOpen,
-            drawerContent = {
-                ModalDrawerSheet(
-                    drawerContainerColor = if (prefs.reduceTransparency) MaterialTheme.colorScheme.surfaceContainerLow else if (drawerBlur) Color.Transparent else drawerBaseColor.copy(alpha = .96f),
-                    drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                    modifier = Modifier
-                        .width(296.dp)
-                        .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
-                        .then(
-                            if (drawerBlur) {
-                                Modifier
-                                    .hazeBlur(
-                                        input = HazeInput.Sources(hazeState),
-                                        style = drawerHazeStyle
-                                    )
-                                    .glassTopHighlight(
-                                        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                                        strokeWidth = 1.1.dp,
-                                        intensity = 0.85f
-                                    )
-                            } else {
-                                Modifier
-                            }
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(vertical = 16.dp, horizontal = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Mi Colección",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                        )
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) · formato datos/ v1.13.3",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        HorizontalDivider()
-                        Spacer(Modifier.height(6.dp))
-
-                        CompactDrawerAction(
-                            label = if (prefs.workspaceFolderName.isNullOrBlank()) "Carpeta de trabajo"
-                            else "Carpeta: ${prefs.workspaceFolderName}",
-                            icon = Icons.Rounded.FolderOpen,
-                            selected = false,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                launchSelectFolder()
-                            }
-                        )
-                        CompactDrawerAction(
-                            label = "Importar datos (.zip)",
-                            icon = Icons.Rounded.FolderZip,
-                            selected = false,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                launchImportZip()
-                            }
-                        )
-                        CompactDrawerAction(
-                            label = "Exportar respaldo (.zip)",
-                            icon = Icons.Rounded.FileUpload,
-                            selected = false,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                launchExportBackup()
-                            }
-                        )
-                        CompactDrawerAction(
-                            label = "Historial de Zips",
-                            icon = Icons.Rounded.FolderZip,
-                            selected = activeTab == MainTab.MUSE,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                activeTab = MainTab.MUSE
-                                subRoute = SubRoute.None
-                            }
-                        )
-                        CompactDrawerAction(
-                            label = "Ajustes y Gemini IA",
-                            icon = Icons.Rounded.Settings,
-                            selected = activeTab == MainTab.SETTINGS,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                activeTab = MainTab.SETTINGS
-                                subRoute = SubRoute.None
-                            }
-                        )
-
-                        if (catalogState.groups.isNotEmpty()) {
-                            val groupCounts = remember(catalogState.allProducts) {
-                                catalogState.allProducts.groupingBy { it.groupId }.eachCount()
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            HorizontalDivider()
-                            CollapsibleDrawerHeader(
-                                title = "Grupos",
-                                count = catalogState.groups.size,
-                                icon = Icons.Rounded.Groups,
-                                expanded = groupsExpanded,
-                                onToggle = { groupsExpanded = !groupsExpanded }
-                            )
-                            AnimatedVisibility(visible = groupsExpanded) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    val validIds = remember(catalogState.groups) { catalogState.groups.mapTo(mutableSetOf()) { it.id } }
-                                    val roots = remember(catalogState.groups, validIds) {
-                                        catalogState.groups.filter { it.parentId == null || it.parentId !in validIds }
-                                            .sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() }))
-                                    }
-                                    val childrenMap = remember(catalogState.groups, validIds) {
-                                        catalogState.groups.filter { it.parentId != null && it.parentId in validIds }
-                                            .groupBy { it.parentId!! }
-                                            .mapValues { (_, list) -> list.sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() })) }
-                                    }
-                                    roots.forEach { g ->
-                                        CompactDrawerFilterRow(
-                                            label = g.name,
-                                            count = groupCounts[g.id] ?: 0,
-                                            selected = catalogState.filter.groupId == g.id && activeTab == MainTab.CATALOG,
-                                            onClick = {
-                                                catalogVm.selectGroup(g.id)
-                                                activeTab = MainTab.CATALOG
-                                                subRoute = SubRoute.None
-                                                scope.launch { drawerState.close() }
-                                            }
-                                        )
-                                        childrenMap[g.id].orEmpty().forEach { sub ->
-                                            CompactDrawerFilterRow(
-                                                label = "↳ ${sub.name}",
-                                                count = groupCounts[sub.id] ?: 0,
-                                                selected = catalogState.filter.groupId == sub.id && activeTab == MainTab.CATALOG,
-                                                onClick = {
-                                                    catalogVm.selectGroup(sub.id)
-                                                    activeTab = MainTab.CATALOG
-                                                    subRoute = SubRoute.None
-                                                    scope.launch { drawerState.close() }
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (catalogState.providers.isNotEmpty()) {
-                            val providerCounts = remember(catalogState.allProducts) {
-                                buildMap<String, Int> {
-                                    catalogState.allProducts.forEach { p ->
-                                        p.providerIds.distinct().forEach { pid ->
-                                            put(pid, (get(pid) ?: 0) + 1)
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            HorizontalDivider()
-                            CollapsibleDrawerHeader(
-                                title = "Proveedores",
-                                count = catalogState.providers.size,
-                                icon = Icons.Rounded.Storefront,
-                                expanded = providersExpanded,
-                                onToggle = { providersExpanded = !providersExpanded }
-                            )
-                            AnimatedVisibility(visible = providersExpanded) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    catalogState.providers.forEach { p ->
-                                        CompactDrawerFilterRow(
-                                            label = p.name,
-                                            count = providerCounts[p.id] ?: 0,
-                                            selected = catalogState.filter.providerId == p.id && activeTab == MainTab.CATALOG,
-                                            onClick = {
-                                                catalogVm.selectProvider(p.id)
-                                                activeTab = MainTab.CATALOG
-                                                subRoute = SubRoute.None
-                                                scope.launch { drawerState.close() }
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        CompositionLocalProvider(
+            LocalBottomBlurRegistry provides bottomBlurRegistry,
+            com.example.ui.components.LocalBrandIconOverrides provides prefs.serviceIconOverrides,
+            com.example.ui.components.LocalBrandIconOverrideSaver provides saveBrandIconOverride
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useRail = maxWidth >= 600.dp
@@ -752,7 +544,6 @@ private fun MiColeccionRoot(
                                                     exportState = exportState,
                                                     viewModel = settingsVm,
                                                     mediaStorage = container.mediaStorageManager,
-                                                    onOpenDrawer = { scope.launch { drawerState.open() } },
                                                     onBack = {
                                                         subRoute = currentSub.returnProductId?.let { SubRoute.Detail(it) } ?: SubRoute.None
                                                     },
@@ -767,7 +558,6 @@ private fun MiColeccionRoot(
                                                     CatalogHomeScreen(
                                                         uiState = catalogState,
                                                         mediaStorage = container.mediaStorageManager,
-                                                        onOpenDrawer = { scope.launch { drawerState.open() } },
                                                         onOpenProduct = { p, sourceKey ->
                                                             restoreSearch = sourceKey.startsWith("search_")
                                                             lastOpenedSourceKey = sourceKey
@@ -809,12 +599,17 @@ private fun MiColeccionRoot(
 
                                                     if (!catalogState.isEmptyCatalog && !isCatalogSearchOpen) {
                                                         val fabBottomPad by animateDpAsState(
-                                                            targetValue = if (!useRail && !isImeVisible) 96.dp else 20.dp,
+                                                            targetValue = if (!useRail && !isImeVisible) 80.dp else 20.dp,
                                                             animationSpec = GelMotion.snappy(),
                                                             label = "fab_ime_bottom_pad"
                                                         )
                                                         val reduceMotion = com.example.ui.theme.LocalGlassSettings.current.reduceMotion
-                                                        val fabShape = FloatingActionButtonDefaults.smallExtendedFabShape
+                                                        val fabCorner by animateDpAsState(
+                                                            targetValue = if (isFabExpanded || isImeVisible) 28.dp else 18.dp,
+                                                            animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else GelMotion.snappy(),
+                                                            label = "fab_corner_morph"
+                                                        )
+                                                        val fabShape = RoundedCornerShape(fabCorner)
                                                         val fabSharedMod = if (!reduceMotion) {
                                                             with(this@SharedTransitionLayout) {
                                                                 Modifier.sharedBounds(
@@ -859,13 +654,11 @@ private fun MiColeccionRoot(
                                                     uiState = museState,
                                                     history = museHistory,
                                                     viewModel = zipMuseVm,
-                                                    mediaStorage = container.mediaStorageManager,
-                                                    onOpenDrawer = { scope.launch { drawerState.open() } }
+                                                    mediaStorage = container.mediaStorageManager
                                                 )
 
                                                 MainTab.CLIENTS -> ClientsScreen(
                                                     viewModel = clientsVm,
-                                                    onOpenDrawer = { scope.launch { drawerState.open() } },
                                                     onOpenSettings = {
                                                         activeTab = MainTab.SETTINGS
                                                         subRoute = SubRoute.None
@@ -888,7 +681,6 @@ private fun MiColeccionRoot(
                                                     clientsViewModel = clientsVm,
                                                     catalogProducts = catalogState.allProducts,
                                                     geminiVault = container.geminiVault,
-                                                    onOpenDrawer = { scope.launch { drawerState.open() } },
                                                     onImportZip = launchImportZip,
                                                     onExportBackupZip = launchExportBackup,
                                                     onSelectWorkspaceFolder = launchSelectFolder,
@@ -916,7 +708,7 @@ private fun MiColeccionRoot(
                         ProgressiveBottomBlurBand(
                             hazeState = hazeState,
                             targetVisibility = bottomBlurRegistry.visibilityFor(activeTab.name),
-                            height = if (useRail) navBottomPad + 42.dp else navBottomPad + 96.dp
+                            height = if (useRail) navBottomPad + 42.dp else navBottomPad + 84.dp
                         )
                     }
 
@@ -944,7 +736,7 @@ private fun MiColeccionRoot(
                                             reduceMotion = reduceMotion,
                                             pressed = pressed,
                                             tapTrigger = tapTrigger,
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
                                 )
@@ -999,7 +791,6 @@ private fun MiColeccionRoot(
                 )
             }
         }
-        }
     }
 }
 
@@ -1049,146 +840,4 @@ private fun queryDisplayName(context: android.content.Context, uri: android.net.
             if (c.moveToFirst()) c.getString(0) else null
         }
     }.getOrNull()
-}
-
-@Composable
-private fun CompactDrawerAction(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun CollapsibleDrawerHeader(
-    title: String,
-    count: Int,
-    icon: ImageVector,
-    expanded: Boolean,
-    onToggle: () -> Unit
-) {
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = GelMotion.bouncy(),
-        label = "drawer_chevron_rotation"
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(8.dp)
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-        }
-        Icon(
-            imageVector = Icons.Rounded.KeyboardArrowDown,
-            contentDescription = if (expanded) "Contraer $title" else "Expandir $title",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .size(20.dp)
-                .rotate(chevronRotation)
-        )
-    }
-}
-
-@Composable
-private fun CompactDrawerFilterRow(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 36.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                ),
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (count > 0) {
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
-        }
-    }
 }

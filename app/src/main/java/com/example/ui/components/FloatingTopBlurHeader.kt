@@ -12,7 +12,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalGlassSettings
@@ -28,6 +29,10 @@ import dev.chrisbanes.haze.blur.hazeBlur
  * Floating header wrapper shared across main tabs, export, detail, and editor screens.
  * Mirrors the bottom edge blur with a continuous top-to-bottom progressive blur (1f -> 0f)
  * and a richer translucent frosted tint at the top for crisp title/action legibility.
+ *
+ * [blurExtension] visually extends the progressive blur further down (for example to
+ * reach behind the pinned Groups bar in Catálogo or the first/sticky card in Servicios)
+ * WITHOUT altering the layout height measured by callers via `onSizeChanged`.
  */
 @Composable
 fun FloatingTopBlurHeader(
@@ -35,21 +40,29 @@ fun FloatingTopBlurHeader(
     modifier: Modifier = Modifier,
     blurRadius: Dp = FrostedBlurTokens.HeaderBlurRadius,
     fadeTail: Dp = FrostedBlurTokens.HeaderFadeTail,
+    blurExtension: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val glass = LocalGlassSettings.current
     val bgColor = MaterialTheme.colorScheme.background
+    val effectiveBlur = if (blurRadius == FrostedBlurTokens.HeaderBlurRadius) {
+        glass.effectiveProfile.headerBlurDp.dp
+    } else {
+        blurRadius
+    }
 
-    val backdropModifier = if (glass.useGlassEffect && !glass.reduceTransparency && hazeState != null) {
+    val backdropModifier = if (glass.useGlassEffect && !glass.reduceTransparency && effectiveBlur > 0.dp && hazeState != null) {
         val topAlpha = FrostedBlurTokens.headerTopTintAlpha(glass.isDark)
-        val style = remember(blurRadius, bgColor, glass.isDark, topAlpha) {
+        val style = remember(effectiveBlur, bgColor, glass.isDark, topAlpha) {
+            val satFilter = FrostedBlurTokens.liquidSaturationFilter(1.25f)
             HazeBlurStyle {
                 blurEnabled(true)
-                blurRadius(blurRadius)
+                blurRadius(effectiveBlur)
                 backgroundColor(bgColor)
                 noiseFactor(FrostedBlurTokens.noiseFactor(glass.isDark))
                 colorEffects(
                     listOf(
+                        HazeColorEffect.colorFilter(satFilter),
                         HazeColorEffect.tint(bgColor.copy(alpha = topAlpha))
                     )
                 )
@@ -86,17 +99,46 @@ fun FloatingTopBlurHeader(
         ))
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(backdropModifier)
-            .padding(bottom = fadeTail)
-    ) {
-        Column(
-            modifier = Modifier
+    val clampedExtension = blurExtension.coerceAtLeast(0.dp)
+    if (clampedExtension > 0.dp) {
+        Layout(
+            modifier = modifier.fillMaxWidth(),
+            content = {
+                Box(modifier = Modifier.fillMaxWidth().then(backdropModifier))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(bottom = fadeTail),
+                    content = content
+                )
+            }
+        ) { measurables, constraints ->
+            val contentPlaceable = measurables[1].measure(constraints.copy(minHeight = 0))
+            val extraPx = clampedExtension.roundToPx()
+            val blurHeight = (contentPlaceable.height + extraPx).coerceAtLeast(0)
+            val blurPlaceable = measurables[0].measure(
+                Constraints.fixed(width = contentPlaceable.width, height = blurHeight)
+            )
+            // Report only the header + fadeTail height so caller contentPadding stays rock-solid.
+            layout(contentPlaceable.width, contentPlaceable.height) {
+                blurPlaceable.placeRelative(0, 0)
+                contentPlaceable.placeRelative(0, 0)
+            }
+        }
+    } else {
+        Box(
+            modifier = modifier
                 .fillMaxWidth()
-                .statusBarsPadding(),
-            content = content
-        )
+                .then(backdropModifier)
+                .padding(bottom = fadeTail)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
+                content = content
+            )
+        }
     }
 }

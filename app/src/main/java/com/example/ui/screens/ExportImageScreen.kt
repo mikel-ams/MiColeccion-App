@@ -106,7 +106,6 @@ fun ExportImageScreen(
     exportState: ExportEditorState,
     viewModel: ExportAndSettingsViewModel,
     mediaStorage: MediaStorageManager,
-    onOpenDrawer: () -> Unit,
     onBack: (() -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -395,10 +394,6 @@ fun ExportImageScreen(
                                 androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Volver"
                             )
-                        }
-                    } else {
-                        IconButton(onClick = onOpenDrawer) {
-                            Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
                         }
                     }
                 },

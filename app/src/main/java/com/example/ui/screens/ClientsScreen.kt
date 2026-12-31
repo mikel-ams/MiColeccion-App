@@ -1,9 +1,18 @@
 package com.example.ui.screens
 
+import com.example.ui.components.FrostedBlurTokens
+import com.example.ui.components.OverviewBarMorphMath
+import com.example.ui.components.RollingCounterText
+import com.example.ui.components.StickyMorphingOverviewCard
 import com.example.ui.components.SwipeActions
+import com.example.ui.components.viewportMorphCard
 import com.example.ui.components.choiceWeight
 import com.example.ui.components.responsiveTitle
 import com.example.ui.components.VisualPrefs
+import com.example.ui.theme.SpaceMonoFontFamily
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 
 import com.example.ui.components.ExpressiveTransitions
 import android.app.Activity
@@ -212,7 +221,6 @@ import java.util.Locale
 @Composable
 fun ClientsScreen(
     viewModel: ClientsViewModel,
-    onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     useRail: Boolean = false,
@@ -243,7 +251,11 @@ fun ClientsScreen(
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val measuredHeaderPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else statusTop + 68.dp
+    val measuredHeaderPad = if (headerHeightPx > 0) {
+        with(density) { headerHeightPx.toDp() }
+    } else {
+        statusTop + OverviewBarMorphMath.TOP_BAR_HEIGHT_DP.dp + FrostedBlurTokens.HeaderFadeTail
+    }
 
     var showPaymentHistory by remember { mutableStateOf(false) }
     var paymentTarget by remember { mutableStateOf<SubscriptionEntry?>(null) }
@@ -383,6 +395,26 @@ fun ClientsScreen(
     }
 
     val hasDataOrAccount = uiState.isGoogleConnected || uiState.allEntries.isNotEmpty()
+    val showStickyOverview = hasDataOrAccount && !(uiState.isLoading && uiState.allEntries.isEmpty())
+    val overviewLayoutState by remember(listState, showStickyOverview) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val spacerInfo = info.visibleItemsInfo.firstOrNull { it.key == "clients_overview_spacer" }
+            val passed = info.visibleItemsInfo.isNotEmpty() &&
+                spacerInfo == null &&
+                listState.firstVisibleItemIndex >= 1
+            val progress = if (!showStickyOverview) 0f else OverviewBarMorphMath.collapseProgress(
+                spacerVisible = spacerInfo != null,
+                spacerOffsetPx = spacerInfo?.offset ?: 0,
+                spacerSizePx = spacerInfo?.size ?: 0,
+                spacerPassed = passed
+            )
+            Triple(spacerInfo?.offset, passed, progress)
+        }
+    }
+    val overviewOffsetPx = overviewLayoutState.first
+    val overviewPassed = overviewLayoutState.second
+    val overviewCollapse = overviewLayoutState.third
     val bottomBlurVisibility = rememberBottomScrollBlurFactor(listState)
     ReportBottomBlurVisibility(
         screenKey = "CLIENTS",
@@ -496,6 +528,17 @@ fun ClientsScreen(
                 return@LazyColumn
             }
 
+            if (showStickyOverview) {
+                item(key = "clients_overview_spacer") {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(OverviewBarMorphMath.expandedHeightDp(density.fontScale).dp)
+                            .testTag("clients_overview_spacer")
+                    )
+                }
+            }
+
             if (uiState.isShowingCachedData) {
                 item(key = "clients_offline_banner") {
                     val semantic = LocalSemanticColors.current
@@ -558,44 +601,14 @@ fun ClientsScreen(
                 }
             }
 
-            // Rate control & quick search block
+            // Last read stamp below the sticky morphing overview card
             item(key = "clients_controls") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Executive overview card (Al día, Próximos, Vencidos, Total, Ganancias)
-                    ClientsTopOverviewCard(
-                        upToDateCount = uiState.upToDateCount,
-                        dueSoonCount = uiState.dueSoonCount,
-                        overdueCount = uiState.overdueCount,
-                        totalClientsCount = uiState.activeClientsCount,
-                        profitSummary = monthlyProfit.summary,
-                        baseRateCup = uiState.baseRateCup,
-                        clientSurchargeCup = uiState.clientSurchargeCup,
-                        onOpenServiceCosts = { showServiceCostsDialog = true },
-                        onOpenStatusList = { tab ->
-                            if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activeModal = ClientsModalState.StatusList(tab)
-                        },
-                        pillSharedModifier = { tab ->
-                            if (!reduceMotion) {
-                                with(this@SharedTransitionLayout) {
-                                    Modifier.sharedBounds(
-                                        sharedContentState = rememberSharedContentState(key = "clients_status_modal_${tab.name}"),
-                                        animatedVisibilityScope = this@AnimatedContent,
-                                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                                        clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(16.dp))
-                                    )
-                                }
-                            } else {
-                                Modifier
-                            }
-                        }
-                    )
-
                     uiState.lastSyncedAtMillis?.let { syncMs ->
                         val stamp = remember(syncMs) {
                             SimpleDateFormat("dd/MM HH:mm", Locale.US)
@@ -704,13 +717,25 @@ fun ClientsScreen(
 
             if (uiState.isLoading && uiState.allEntries.isEmpty()) {
                 item(key = "clients_loading") {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 24.dp, vertical = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        androidx.compose.material3.LinearWavyProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(10.dp)
+                        )
+                        Text(
+                            text = "Cargando suscripciones…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             } else {
@@ -728,8 +753,39 @@ fun ClientsScreen(
 
                 if (uiState.viewMode == ClientsViewMode.SUMMARY) {
                     item(key = "payment_history") {
-                        OutlinedButton(onClick = { showPaymentHistory = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Text("Historial de pagos")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.FilledTonalButton(
+                                onClick = { showPaymentHistory = true },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Historial de pagos", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            androidx.compose.material3.FilledTonalButton(
+                                onClick = { showServiceCostsDialog = true },
+                                shape = CircleShape,
+                                colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("clients_open_costs_button")
+                            ) {
+                                Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Costos", maxLines = 1)
+                            }
                         }
                     }
                     item(key = "monthly_catalog_profit") {
@@ -804,6 +860,17 @@ fun ClientsScreen(
                             paymentDateDraft = SubscriptionDateParser.formatDdMmYyyy(uiState.today)
                             paymentDateError = null
                         }
+                        val itemKey = "${uiState.viewMode.name}_${entry.stableKey}"
+                        Box(
+                            modifier = Modifier.viewportMorphCard(
+                                listState = listState,
+                                itemKey = itemKey,
+                                intensity = 0.8f,
+                                centerCornerDp = 24f,
+                                edgeCornerDp = 15f,
+                                tiltEnabled = uiState.viewMode == ClientsViewMode.CARDS
+                            )
+                        ) {
                         SwipeActions(
                             payment = { if (!uiState.isUpdatingPayment) openPaymentDialog() },
                             contact = { viewModel.openWhatsAppFor(entry) }
@@ -853,6 +920,7 @@ fun ClientsScreen(
                                         .then(sharedMod)
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -1086,8 +1154,15 @@ fun ClientsScreen(
             )
         }
 
+        val servicesBlurExtension = if (showStickyOverview && !isSearchOpen && activeModal is ClientsModalState.None) {
+            8.dp + 56.dp * overviewCollapse
+        } else {
+            8.dp
+        }
         FloatingTopBlurHeader(
             hazeState = headerHazeState,
+            fadeTail = FrostedBlurTokens.HeaderFadeTail,
+            blurExtension = servicesBlurExtension,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onSizeChanged { headerHeightPx = it.height }
@@ -1111,18 +1186,6 @@ fun ClientsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("clients_open_drawer_button")
-                    ) {
-                        Icon(
-                            Icons.Rounded.Menu,
-                            contentDescription = "Abrir menú",
-                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 },
@@ -1210,6 +1273,64 @@ fun ClientsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 windowInsets = WindowInsets(0, 0, 0, 0)
+            )
+        }
+
+        // Drawn ABOVE FloatingTopBlurHeader so the header blur flows softly behind the card
+        // while the card border, icons, and text stay 100% crisp (matching Inicio).
+        if (activeModal is ClientsModalState.None && showStickyOverview && !isSearchOpen) {
+            val pinnedTopDp = OverviewBarMorphMath.pinnedTopDp(
+                measuredHeaderHeightDp = measuredHeaderPad.value,
+                statusBarTopDp = statusTop.value,
+                headerFadeTailDp = FrostedBlurTokens.HeaderFadeTail.value,
+                topGapDp = OverviewBarMorphMath.COMPACT_HEADER_FADE_TAIL_DP
+            ).dp
+            val pinnedTopPx = with(density) { pinnedTopDp.toPx() }
+            val contentTopPx = with(density) { (measuredHeaderPad + 8.dp).toPx() }
+            val barTopPx = if (overviewOffsetPx != null) {
+                (contentTopPx + overviewOffsetPx).coerceAtLeast(pinnedTopPx)
+            } else if (overviewPassed) {
+                pinnedTopPx
+            } else {
+                contentTopPx
+            }
+            val profitSummary = monthlyProfit.summary
+            val cupTotalText = profitSummary.totalRevenueCup?.let {
+                SubscriptionPricing.formatCupSpaceSeparated(it)
+            }
+            val profitSub = when {
+                profitSummary.totalProfitCup != null ->
+                    "${String.format(Locale.US, "%,.0f CUP", profitSummary.totalProfitCup)} · ${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount}"
+                profitSummary.hasAnyConfiguredProfit ->
+                    "${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount} con costo"
+                else -> "Solo lectura"
+            }
+            StickyMorphingOverviewCard(
+                upToDateCount = uiState.upToDateCount,
+                dueSoonCount = uiState.dueSoonCount,
+                overdueCount = uiState.overdueCount,
+                totalClientsCount = uiState.activeClientsCount,
+                totalRevenueUsd = profitSummary.totalRevenueUsd,
+                totalRevenueCupText = cupTotalText,
+                totalProfitUsd = if (profitSummary.hasAnyConfiguredProfit) profitSummary.totalProfitUsd else null,
+                profitSubtitle = profitSub,
+                collapseProgress = overviewCollapse,
+                onOpenUpToDate = {
+                    if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeModal = ClientsModalState.StatusList(ClientStatusTab.UP_TO_DATE)
+                },
+                onOpenDueSoon = {
+                    if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeModal = ClientsModalState.StatusList(ClientStatusTab.DUE_SOON)
+                },
+                onOpenOverdue = {
+                    if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeModal = ClientsModalState.StatusList(ClientStatusTab.OVERDUE)
+                },
+                hazeState = headerHazeState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset { IntOffset(0, barTopPx.roundToInt()) }
             )
         }
 
@@ -1790,236 +1911,7 @@ private fun ClientsViewModeSelector(
     }
 }
 
-@Composable
-private fun ClientsTopOverviewCard(
-    upToDateCount: Int,
-    dueSoonCount: Int,
-    overdueCount: Int,
-    totalClientsCount: Int,
-    profitSummary: ServiceProfitSummary,
-    baseRateCup: Double?,
-    clientSurchargeCup: Double,
-    onOpenServiceCosts: () -> Unit,
-    onOpenStatusList: (ClientStatusTab) -> Unit,
-    pillSharedModifier: @Composable (ClientStatusTab) -> Modifier,
-    modifier: Modifier = Modifier
-) {
-    val semantic = LocalSemanticColors.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .liquidGlass(shape = RoundedCornerShape(22.dp))
-            .padding(12.dp)
-            .testTag("clients_top_overview_card"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OverviewMetricPill(
-                icon = Icons.Rounded.CheckCircle,
-                label = "Al día",
-                value = upToDateCount.toString(),
-                fg = semantic.available,
-                bg = semantic.availableContainer,
-                onClick = { onOpenStatusList(ClientStatusTab.UP_TO_DATE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .then(pillSharedModifier(ClientStatusTab.UP_TO_DATE))
-                    .testTag("clients_overview_pill_up_to_date")
-            )
-            OverviewMetricPill(
-                icon = Icons.Rounded.Schedule,
-                label = "Próximos",
-                value = dueSoonCount.toString(),
-                fg = semantic.onOrder,
-                bg = semantic.onOrderContainer,
-                onClick = { onOpenStatusList(ClientStatusTab.DUE_SOON) },
-                modifier = Modifier
-                    .weight(1f)
-                    .then(pillSharedModifier(ClientStatusTab.DUE_SOON))
-                    .testTag("clients_overview_pill_due_soon")
-            )
-            OverviewMetricPill(
-                icon = Icons.Rounded.ErrorOutline,
-                label = "Vencidos",
-                value = overdueCount.toString(),
-                fg = semantic.outOfStock,
-                bg = semantic.outOfStockContainer,
-                onClick = { onOpenStatusList(ClientStatusTab.OVERDUE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .then(pillSharedModifier(ClientStatusTab.OVERDUE))
-                    .testTag("clients_overview_pill_overdue")
-            )
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.People,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Total ($totalClientsCount)",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                    Text(
-                        text = SubscriptionPricing.formatUsd(profitSummary.totalRevenueUsd),
-                        style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    if (profitSummary.totalRevenueCup != null) {
-                        Text(
-                            text = SubscriptionPricing.formatCupSpaceSeparated(profitSummary.totalRevenueCup),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenServiceCosts)
-                    .testTag("clients_profit_tile")
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.TrendingUp,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (profitSummary.matchedCostClientsCount < profitSummary.totalClientsCount) "Ganancia parcial" else "Ganancia mensual",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Configurar costos de servicios",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    val amount = if (profitSummary.hasAnyConfiguredProfit) {
-                        profitSummary.totalProfitUsd?.let { String.format(Locale.US, "%.2f USD", it) } ?: "—"
-                    } else "Configurar"
-                    val quiet = LocalGlassSettings.current.reduceMotion
-                    AnimatedContent(amount, transitionSpec = {
-                        if (quiet) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
-                        else fadeIn(tween(VisualPrefs.ms(180))) togetherWith fadeOut(tween(VisualPrefs.ms(120)))
-                    }, label = "service_total") { value ->
-                        Text(value, style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1)
-                    }
-                    val subtitle = when {
-                        profitSummary.totalProfitCup != null ->
-                            "${String.format(Locale.US, "%,.0f CUP", profitSummary.totalProfitCup)} · ${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount}"
-                        profitSummary.hasAnyConfiguredProfit ->
-                            "${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount} con costo"
-                        else ->
-                            "Toca para añadir costos"
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverviewMetricPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    value: String,
-    fg: Color,
-    bg: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        color = bg,
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier.heightIn(min = 48.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = fg,
-                maxLines = 1
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 @Composable
 private fun ClientsQuickSummaryCard(
@@ -2144,9 +2036,13 @@ private fun SummaryStatPill(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
+            RollingCounterText(
                 text = value,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = SpaceMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = fg,
                 maxLines = 1
             )
@@ -2410,9 +2306,14 @@ private fun SubscriptionEntryCard(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            com.example.ui.components.BrandIconBadge(
+                serviceName = entry.service,
+                size = 42.dp,
+                shapeIndex = entry.sheetRowNumber
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = entry.clientName.ifBlank { entry.service },
@@ -2431,7 +2332,6 @@ private fun SubscriptionEntryCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(8.dp))
             Surface(
                 color = badgeBg,
                 modifier = partModifier("status"),
@@ -2616,11 +2516,22 @@ private fun ClientDetailModalOverlay(
                 .testTag("client_detail_modal"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val detailOverrides = com.example.ui.components.LocalBrandIconOverrides.current
+            val detailSaver = com.example.ui.components.LocalBrandIconOverrideSaver.current
+            var showDetailBrandPicker by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                com.example.ui.components.BrandIconBadge(
+                    serviceName = entry.service,
+                    size = 48.dp,
+                    shapeIndex = entry.sheetRowNumber,
+                    onClick = if (detailSaver != null && entry.service.isNotBlank()) {
+                        { showDetailBrandPicker = true }
+                    } else null
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2674,6 +2585,16 @@ private fun ClientDetailModalOverlay(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+            }
+            if (showDetailBrandPicker && detailSaver != null) {
+                val serviceKey = com.example.domain.model.BrandIconCatalog.overrideKeyForService(entry.service)
+                com.example.ui.components.BrandIconPickerSheet(
+                    targetTitle = entry.service,
+                    currentOverrideSlug = detailOverrides[serviceKey],
+                    detectedBrand = com.example.domain.model.BrandIconCatalog.resolve(entry.service),
+                    onSelectSlug = { slug -> detailSaver(serviceKey, slug) },
+                    onDismiss = { showDetailBrandPicker = false }
+                )
             }
 
             alertStage?.let { stage ->
@@ -2920,6 +2841,9 @@ private fun ServiceCostsDialog(
     var serviceNameDraft by remember { mutableStateOf("") }
     var costUsdDraft by remember { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
+    var iconPickerService by remember { mutableStateOf<String?>(null) }
+    val brandOverrides = com.example.ui.components.LocalBrandIconOverrides.current
+    val brandSaver = com.example.ui.components.LocalBrandIconOverrideSaver.current
 
     val sortedCosts = remember(costs) {
         costs.sortedBy { it.serviceName.lowercase(Locale.ROOT) }
@@ -3109,8 +3033,17 @@ private fun ServiceCostsDialog(
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        com.example.ui.components.BrandIconBadge(
+                                            serviceName = entry.serviceName,
+                                            size = 48.dp,
+                                            shapeIndex = entry.serviceName.hashCode(),
+                                            onClick = if (brandSaver != null) {
+                                                { iconPickerService = entry.serviceName }
+                                            } else null
+                                        )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = entry.serviceName,
@@ -3181,6 +3114,19 @@ private fun ServiceCostsDialog(
             }
         }
     )
+
+    iconPickerService?.let { targetService ->
+        if (brandSaver != null) {
+            val key = com.example.domain.model.BrandIconCatalog.overrideKeyForService(targetService)
+            com.example.ui.components.BrandIconPickerSheet(
+                targetTitle = targetService,
+                currentOverrideSlug = brandOverrides[key],
+                detectedBrand = com.example.domain.model.BrandIconCatalog.resolve(targetService),
+                onSelectSlug = { slug -> brandSaver(key, slug) },
+                onDismiss = { iconPickerService = null }
+            )
+        }
+    }
 }
 
 

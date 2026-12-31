@@ -84,6 +84,66 @@ data class SemanticColors(
     val onOrderContainer: Color
 )
 
+enum class GlassProfile(
+    val label: String,
+    val shortLabel: String,
+    val description: String,
+    val navBlurDp: Float,
+    val headerBlurDp: Float,
+    val drawerBlurDp: Float,
+    val rimIntensity: Float,
+    val auraEnabled: Boolean,
+    val fullAura: Boolean
+) {
+    FLAT(
+        label = "Plano",
+        shortLabel = "Plano",
+        description = "Opaco y veloz, sin desenfoque GPU.",
+        navBlurDp = 0f,
+        headerBlurDp = 0f,
+        drawerBlurDp = 0f,
+        rimIntensity = 0f,
+        auraEnabled = false,
+        fullAura = false
+    ),
+    FROSTED(
+        label = "Esmerilado",
+        shortLabel = "Esmerilado",
+        description = "Equilibrio nítido con blur suave y buena lectura.",
+        navBlurDp = 24f,
+        headerBlurDp = 12f,
+        drawerBlurDp = 26f,
+        rimIntensity = 0.65f,
+        auraEnabled = true,
+        fullAura = false
+    ),
+    LIQUID(
+        label = "Líquido",
+        shortLabel = "Líquido",
+        description = "Mayor desenfoque, reflejo especular y aura viva.",
+        navBlurDp = 34f,
+        headerBlurDp = 18f,
+        drawerBlurDp = 36f,
+        rimIntensity = 1.0f,
+        auraEnabled = true,
+        fullAura = true
+    );
+
+    companion object {
+        fun fromStoredName(raw: String?): GlassProfile = when (raw?.trim()?.uppercase()) {
+            FLAT.name -> FLAT
+            LIQUID.name -> LIQUID
+            else -> FROSTED
+        }
+
+        fun fromLegacyFlags(blur: Boolean, lighting: Boolean): GlassProfile = when {
+            !blur -> FLAT
+            blur && lighting -> LIQUID
+            else -> FROSTED
+        }
+    }
+}
+
 @Immutable
 data class GlassSettings(
     val isDark: Boolean,
@@ -91,10 +151,35 @@ data class GlassSettings(
     val reduceMotion: Boolean,
     val supportsHardwareBlur: Boolean,
     val lighting: Boolean = true,
-    val blur: Boolean = true
+    val blur: Boolean = true,
+    val profile: GlassProfile = GlassProfile.FROSTED,
+    val animationSpeed: Float = 1.0f,
+    val hapticsEnabled: Boolean = true
 ) {
+    val effectiveProfile: GlassProfile
+        get() = when {
+            reduceTransparency || !blur -> GlassProfile.FLAT
+            else -> profile
+        }
+
     val useGlassEffect: Boolean
-        get() = blur && supportsHardwareBlur
+        get() = effectiveProfile != GlassProfile.FLAT && supportsHardwareBlur
+
+    val useRimHighlight: Boolean
+        get() = lighting && effectiveProfile != GlassProfile.FLAT
+
+    val effectiveRimIntensity: Float
+        get() = if (useRimHighlight) effectiveProfile.rimIntensity else 0f
+}
+
+@Immutable
+data class MotionTokens(
+    val speed: Float = 1.0f,
+    val reduced: Boolean = false
+) {
+    private val safeSpeed: Float get() = speed.coerceIn(0.75f, 1.5f)
+    fun ms(baseMillis: Int): Int = if (reduced) 0 else (baseMillis / safeSpeed).toInt().coerceAtLeast(16)
+    fun stiffness(base: Float): Float = base * safeSpeed * safeSpeed
 }
 
 val LocalSemanticColors = staticCompositionLocalOf {
@@ -120,6 +205,8 @@ val LocalGlassSettings = staticCompositionLocalOf {
         supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     )
 }
+
+val LocalMotionTokens = staticCompositionLocalOf { MotionTokens() }
 
 fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
     AccentColorVariant.OBSIDIANA_AMBAR -> darkColorScheme(
@@ -219,12 +306,12 @@ fun buildDarkColorScheme(variant: AccentColorVariant): ColorScheme = when (varia
 
 fun buildLightColorScheme(variant: AccentColorVariant): ColorScheme = when (variant) {
     AccentColorVariant.OBSIDIANA_AMBAR -> lightColorScheme(
-        primary = Color(0xFF805600),
-        onPrimary = Color.White,
+        primary = ObsidianaPrimaryLight,
+        onPrimary = ObsidianaOnPrimaryLight,
         primaryContainer = ObsidianaPrimaryContainerLight,
         onPrimaryContainer = ObsidianaOnPrimaryContainerLight,
-        secondary = Color(0xFF795D2C),
-        onSecondary = Color.White,
+        secondary = ObsidianaSecondaryLight,
+        onSecondary = ObsidianaOnSecondaryLight,
         secondaryContainer = ObsidianaSecondaryContainerLight,
         onSecondaryContainer = ObsidianaOnSecondaryContainerLight,
         tertiary = Color(0xFF145D46),
@@ -358,6 +445,11 @@ fun MiColeccionTheme(
     accentVariant: AccentColorVariant = AccentColorVariant.OBSIDIANA_AMBAR,
     dynamicColor: Boolean = false,
     reduceTransparency: Boolean = false,
+    glassProfile: GlassProfile = GlassProfile.FROSTED,
+    animationSpeed: Float = 1.0f,
+    reduceMotionPreference: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    hiddenHomeSections: Set<String> = emptySet(),
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -383,9 +475,7 @@ fun MiColeccionTheme(
         if (dynamicColor) colorScheme.primary.copy(alpha = 0.35f) else accentVariant.dailyGlowBorder
     }
 
-    val visual = com.example.ui.components.VisualPrefs
-    remember(context) { visual.load(context); true }
-    val reduceMotion = remember(context) {
+    val systemReduceMotion = remember(context) {
         runCatching {
             val scale = Settings.Global.getFloat(
                 context.contentResolver,
@@ -394,23 +484,45 @@ fun MiColeccionTheme(
             )
             scale == 0f
         }.getOrDefault(false)
-    } || visual.reduced
+    }
+    val reduceMotion = systemReduceMotion || reduceMotionPreference
+    val safeSpeed = animationSpeed.coerceIn(0.75f, 1.5f)
+    val effectiveBlur = !reduceTransparency && glassProfile != GlassProfile.FLAT
+    val effectiveLighting = !reduceTransparency && glassProfile != GlassProfile.FLAT
 
-    val glassSettings = remember(darkTheme, reduceTransparency, reduceMotion, visual.lighting, visual.blur) {
+    // Keep VisualPrefs synchronized as a lightweight mirror of DataStore (single source of truth).
+    val visual = com.example.ui.components.VisualPrefs
+    visual.lighting = effectiveLighting
+    visual.blur = effectiveBlur
+    visual.reduced = reduceMotion
+    visual.speed = safeSpeed
+    visual.tactile = hapticsEnabled
+    visual.hidden = hiddenHomeSections
+    visual.profile = if (reduceTransparency) GlassProfile.FLAT else glassProfile
+
+    val glassSettings = remember(darkTheme, reduceTransparency, reduceMotion, glassProfile, safeSpeed, hapticsEnabled) {
         GlassSettings(
             isDark = darkTheme,
             reduceTransparency = reduceTransparency,
             reduceMotion = reduceMotion,
-            lighting = visual.lighting,
-            blur = visual.blur,
+            lighting = effectiveLighting,
+            blur = effectiveBlur,
+            profile = glassProfile,
+            animationSpeed = safeSpeed,
+            hapticsEnabled = hapticsEnabled,
             supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         )
+    }
+
+    val motionTokens = remember(safeSpeed, reduceMotion) {
+        MotionTokens(speed = safeSpeed, reduced = reduceMotion)
     }
 
     CompositionLocalProvider(
         LocalSemanticColors provides semanticColors,
         LocalDailyGlowColor provides dailyGlowColor,
-        LocalGlassSettings provides glassSettings
+        LocalGlassSettings provides glassSettings,
+        LocalMotionTokens provides motionTokens
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

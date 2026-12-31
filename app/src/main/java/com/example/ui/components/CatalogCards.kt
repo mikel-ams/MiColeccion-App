@@ -6,6 +6,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -368,11 +369,17 @@ fun ExpressiveCarouselCard(
         Modifier
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = cardMod
             .fillMaxSize()
+            .pressBounce(interactionSource, targetScale = 0.965f)
             .testTag("carousel_card_${product.id}")
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
     ) {
         ProductCoverImage(
             relativePath = product.coverImagePath,
@@ -448,8 +455,9 @@ fun CatalogGridCard(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     hideInternalCosts: Boolean = false
 ) {
-    val shape = RoundedCornerShape(32.dp, 32.dp, 20.dp, 20.dp)
-    val imgShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 10.dp, bottomEnd = 10.dp)
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    val imgShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
     val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
     val providerOffers = remember(product.providerPrices, product.providerIds, product.primaryPrice, providers) {
         resolveProviderOffers(product, providers)
@@ -458,10 +466,15 @@ fun CatalogGridCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .pressBounce(interactionSource, targetScale = 0.97f)
             .optionalSharedCardBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope, shape)
             .liquidGlass(shape = shape, borderWidth = 1.dp)
             .testTag("product_card_${product.id}")
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -594,13 +607,19 @@ fun CatalogListRow(
         resolveProviderOffers(product, providers)
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .pressBounce(interactionSource, targetScale = 0.975f)
             .optionalSharedCardBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope, rowShape)
             .liquidGlass(shape = rowShape, borderWidth = 1.dp)
             .testTag("product_row_${product.id}")
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -710,13 +729,19 @@ fun CatalogCompactRow(
     }
     val firstProvider = providerOffers.firstOrNull()
 
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .pressBounce(interactionSource, targetScale = 0.98f)
             .optionalSharedCardBounds(sharedKey, sharedTransitionScope, animatedVisibilityScope, compactShape)
             .liquidGlass(shape = compactShape, borderWidth = 0.85.dp)
             .testTag("product_compact_${product.id}")
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -827,11 +852,21 @@ fun SectionHeaderRow(
             )
         }
         if (trailingText != null) {
-            Text(
-                text = trailingText,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                RollingCounterText(
+                    text = trailingText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = com.example.ui.theme.SpaceMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }

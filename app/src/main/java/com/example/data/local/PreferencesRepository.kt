@@ -53,7 +53,13 @@ data class AppPreferences(
     val clientsNotificationsEnabled: Boolean = true,
     val clientsSentAlerts: Set<String> = emptySet(),
     val serviceCostsJson: String = "",
-    val hideInternalCosts: Boolean = false
+    val hideInternalCosts: Boolean = false,
+    val glassProfile: com.example.ui.theme.GlassProfile = com.example.ui.theme.GlassProfile.FROSTED,
+    val animationSpeed: Float = 1.0f,
+    val reduceMotion: Boolean = false,
+    val hapticsEnabled: Boolean = true,
+    val hiddenHomeSections: Set<String> = emptySet(),
+    val serviceIconOverrides: Map<String, String> = emptyMap()
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -85,7 +91,37 @@ class PreferencesRepository(private val context: Context) {
         val CLIENTS_SENT_ALERTS_JSON = stringPreferencesKey("clients_sent_alerts_json")
         val SERVICE_COSTS_JSON = stringPreferencesKey("service_costs_json")
         val HIDE_INTERNAL_COSTS = booleanPreferencesKey("hide_internal_costs")
+        val GLASS_PROFILE = stringPreferencesKey("glass_profile")
+        val ANIMATION_SPEED = androidx.datastore.preferences.core.floatPreferencesKey("animation_speed")
+        val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val HIDDEN_HOME_SECTIONS_JSON = stringPreferencesKey("hidden_home_sections_json")
+        val SERVICE_ICON_OVERRIDES_JSON = stringPreferencesKey("service_icon_overrides_json")
     }
+
+    private fun readLegacyVisualPrefs(): LegacyVisualDefaults {
+        val sp = runCatching {
+            context.getSharedPreferences("catalog_visual", Context.MODE_PRIVATE)
+        }.getOrNull() ?: return LegacyVisualDefaults()
+        if (sp.all.isEmpty()) return LegacyVisualDefaults()
+        val blur = sp.getBoolean("blur", true)
+        val lighting = sp.getBoolean("lighting", true)
+        return LegacyVisualDefaults(
+            glassProfile = com.example.ui.theme.GlassProfile.fromLegacyFlags(blur = blur, lighting = lighting),
+            animationSpeed = sp.getFloat("speed", 1.0f).coerceIn(0.75f, 1.5f),
+            reduceMotion = sp.getBoolean("reduced", false),
+            hapticsEnabled = sp.getBoolean("tactile", true),
+            hiddenHomeSections = sp.getStringSet("hidden", emptySet()).orEmpty().toSet()
+        )
+    }
+
+    private data class LegacyVisualDefaults(
+        val glassProfile: com.example.ui.theme.GlassProfile = com.example.ui.theme.GlassProfile.FROSTED,
+        val animationSpeed: Float = 1.0f,
+        val reduceMotion: Boolean = false,
+        val hapticsEnabled: Boolean = true,
+        val hiddenHomeSections: Set<String> = emptySet()
+    )
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
         val mode = runCatching {
@@ -107,6 +143,14 @@ class PreferencesRepository(private val context: Context) {
         val accentVariant = AccentColorVariant.fromStoredName(prefs[Keys.ACCENT_VARIANT])
 
         val history = parseStringList(prefs[Keys.SEARCH_HISTORY])
+        val legacy = if (prefs[Keys.GLASS_PROFILE] == null) readLegacyVisualPrefs() else LegacyVisualDefaults()
+        val glassProfile = prefs[Keys.GLASS_PROFILE]?.let(com.example.ui.theme.GlassProfile::fromStoredName)
+            ?: legacy.glassProfile
+        val animationSpeed = (prefs[Keys.ANIMATION_SPEED] ?: legacy.animationSpeed).coerceIn(0.75f, 1.5f)
+        val reduceMotion = prefs[Keys.REDUCE_MOTION] ?: legacy.reduceMotion
+        val hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: legacy.hapticsEnabled
+        val hiddenHomeSections = prefs[Keys.HIDDEN_HOME_SECTIONS_JSON]?.let { parseStringList(it).toSet() }
+            ?: legacy.hiddenHomeSections
 
         AppPreferences(
             themeMode = mode,
@@ -135,7 +179,13 @@ class PreferencesRepository(private val context: Context) {
             clientsNotificationsEnabled = prefs[Keys.CLIENTS_NOTIFICATIONS_ENABLED] ?: true,
             clientsSentAlerts = parseStringList(prefs[Keys.CLIENTS_SENT_ALERTS_JSON]).toSet(),
             serviceCostsJson = prefs[Keys.SERVICE_COSTS_JSON].orEmpty(),
-            hideInternalCosts = prefs[Keys.HIDE_INTERNAL_COSTS] ?: false
+            hideInternalCosts = prefs[Keys.HIDE_INTERNAL_COSTS] ?: false,
+            glassProfile = glassProfile,
+            animationSpeed = animationSpeed,
+            reduceMotion = reduceMotion,
+            hapticsEnabled = hapticsEnabled,
+            hiddenHomeSections = hiddenHomeSections,
+            serviceIconOverrides = parseStringMap(prefs[Keys.SERVICE_ICON_OVERRIDES_JSON])
         )
     }
 
@@ -157,6 +207,37 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setReduceTransparency(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCE_TRANSPARENCY] = enabled }
+    }
+
+    suspend fun setGlassProfile(profile: com.example.ui.theme.GlassProfile) {
+        context.dataStore.edit {
+            it[Keys.GLASS_PROFILE] = profile.name
+            if (profile != com.example.ui.theme.GlassProfile.FLAT) {
+                it[Keys.REDUCE_TRANSPARENCY] = false
+            }
+        }
+    }
+
+    suspend fun setAnimationSpeed(speed: Float) {
+        context.dataStore.edit {
+            it[Keys.ANIMATION_SPEED] = speed.coerceIn(0.75f, 1.5f)
+        }
+    }
+
+    suspend fun setReduceMotion(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REDUCE_MOTION] = enabled }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setHiddenHomeSections(hidden: Set<String>) {
+        context.dataStore.edit {
+            val arr = JSONArray()
+            hidden.toSortedSet().forEach { key -> arr.put(key) }
+            it[Keys.HIDDEN_HOME_SECTIONS_JSON] = arr.toString()
+        }
     }
 
     suspend fun setHideInternalCosts(hidden: Boolean) {
@@ -307,12 +388,45 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it.remove(Keys.EDITOR_DRAFT) }
     }
 
+    suspend fun setServiceIconOverride(key: String, slug: String?) {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = parseStringMap(prefs[Keys.SERVICE_ICON_OVERRIDES_JSON]).toMutableMap()
+            if (slug.isNullOrBlank()) {
+                current.remove(cleanKey)
+            } else {
+                current[cleanKey] = slug.trim()
+            }
+            if (current.isEmpty()) {
+                prefs.remove(Keys.SERVICE_ICON_OVERRIDES_JSON)
+            } else {
+                prefs[Keys.SERVICE_ICON_OVERRIDES_JSON] = JSONObject(current).toString()
+            }
+        }
+    }
+
     private fun parseStringList(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
         }.getOrDefault(emptyList())
+    }
+
+    private fun parseStringMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k).trim()
+                    if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     private fun encodeDraft(draft: EditorDraft): String {

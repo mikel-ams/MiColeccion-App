@@ -74,9 +74,11 @@ object FrostedBlurTokens {
         )))
     }
 
-    fun gentleSaturationFilter(): ColorFilter = ColorFilter.colorMatrix(
-        ColorMatrix().apply { setToSaturation(1.05f) }
+    fun liquidSaturationFilter(saturation: Float = 1.48f): ColorFilter = ColorFilter.colorMatrix(
+        ColorMatrix().apply { setToSaturation(saturation) }
     )
+
+    fun gentleSaturationFilter(): ColorFilter = liquidSaturationFilter(1.42f)
 }
 
 /**
@@ -182,6 +184,11 @@ fun BoxScope.ProgressiveBottomBlurBand(
     blurRadius: Dp = FrostedBlurTokens.BottomEdgeBlurRadius
 ) {
     val glass = LocalGlassSettings.current
+    val effectiveBlur = if (blurRadius == FrostedBlurTokens.BottomEdgeBlurRadius) {
+        glass.effectiveProfile.headerBlurDp.dp
+    } else {
+        blurRadius
+    }
     val animatedVisibility by animateFloatAsState(
         targetValue = targetVisibility.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = if (glass.reduceMotion) 0 else 180),
@@ -189,22 +196,24 @@ fun BoxScope.ProgressiveBottomBlurBand(
     )
 
     if (animatedVisibility <= 0.01f) return
-    if (!glass.useGlassEffect || glass.reduceTransparency) {
+    if (!glass.useGlassEffect || glass.reduceTransparency || effectiveBlur <= 0.dp) {
         Box(modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height)
             .graphicsLayer { alpha = animatedVisibility }
             .background(Brush.verticalGradient(listOf(edgeBg.copy(alpha = 0f), edgeBg))))
         return
     }
 
-    val bottomEdgeStyle = remember(edgeBg, glass.isDark, blurRadius) {
+    val bottomEdgeStyle = remember(edgeBg, glass.isDark, effectiveBlur) {
         val endAlpha = FrostedBlurTokens.bottomEdgeTintAlpha(glass.isDark)
         HazeBlurStyle {
             blurEnabled(true)
-            blurRadius(blurRadius)
+            blurRadius(effectiveBlur)
             backgroundColor(edgeBg)
             noiseFactor(FrostedBlurTokens.noiseFactor(glass.isDark))
+            val satFilter = FrostedBlurTokens.liquidSaturationFilter(1.20f)
             colorEffects(
                 listOf(
+                    HazeColorEffect.colorFilter(satFilter),
                     HazeColorEffect.tint(edgeBg.copy(alpha = endAlpha))
                 )
             )

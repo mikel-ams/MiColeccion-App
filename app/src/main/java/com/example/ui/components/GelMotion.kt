@@ -92,19 +92,21 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 object GelMotion {
+    private val safeSpeed: Float get() = VisualPrefs.speed.coerceIn(0.75f, 1.5f)
+
     fun <T> snappy() = spring<T>(
-        dampingRatio = 0.72f,
-        stiffness = Spring.StiffnessMediumLow * VisualPrefs.speed * VisualPrefs.speed
+        dampingRatio = 0.74f,
+        stiffness = 420f * safeSpeed * safeSpeed
     )
 
     fun <T> bouncy() = spring<T>(
         dampingRatio = Spring.DampingRatioMediumBouncy,
-        stiffness = Spring.StiffnessMediumLow * VisualPrefs.speed * VisualPrefs.speed
+        stiffness = 360f * safeSpeed * safeSpeed
     )
 
     fun <T> smooth() = spring<T>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow * VisualPrefs.speed * VisualPrefs.speed
+        dampingRatio = 0.88f,
+        stiffness = 340f * safeSpeed * safeSpeed
     )
 }
 
@@ -263,7 +265,10 @@ fun DailyGlowCard(
     content: @Composable () -> Unit
 ) {
     val glass = LocalGlassSettings.current
-    val phase = if (glass.reduceMotion || !glass.lighting) {
+    val effectiveProfile = glass.effectiveProfile
+    val auraEnabled = effectiveProfile.auraEnabled && glass.lighting
+    val fullAura = effectiveProfile.fullAura && glass.lighting
+    val phase = if (glass.reduceMotion || !auraEnabled) {
         0.35f
     } else {
         val infiniteTransition = rememberInfiniteTransition(label = "daily_aura_transition")
@@ -271,7 +276,7 @@ fun DailyGlowCard(
             initialValue = 0f,
             targetValue = (2 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = VisualPrefs.ms(8200), easing = LinearEasing),
+                animation = tween(durationMillis = VisualPrefs.ms(if (fullAura) 7600 else 9600), easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "daily_aura_phase"
@@ -296,9 +301,10 @@ fun DailyGlowCard(
     val toneWarm = lerp(accentPrimary, accentSecondary, 0.55f)
     val toneDeep = lerp(accentSecondary, accentContainer, if (isDark) 0.32f else 0.16f)
 
-    // Subtle breath tightly hugging the border
+    // Subtle breath tightly hugging the border; toned down for Frosted vs full Liquid
     val breath = 0.85f + 0.15f * sin(phase)
-    val auraAlpha = ((if (isDark) 0.52f else 0.38f) * breath).coerceIn(0f, 0.65f)
+    val profileScale = if (fullAura) 1.0f else 0.62f
+    val auraAlpha = ((if (isDark) 0.54f else 0.38f) * breath * profileScale).coerceIn(0f, 0.68f)
     val auraColors = remember(toneBright, tonePeak, toneWarm, toneDeep, auraAlpha) {
         listOf(
             toneBright.copy(alpha = auraAlpha),
@@ -310,12 +316,12 @@ fun DailyGlowCard(
     }
 
     Box(modifier = modifier) {
-        if (glass.blur && glass.lighting && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (auraEnabled && glass.blur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // Single real Gaussian-blurred perimeter aura — zero concentric bands
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .blur(radius = 10.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                    .blur(radius = if (fullAura) 12.dp else 7.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                     .drawBehind {
                         val w = size.width
                         val h = size.height
@@ -338,7 +344,7 @@ fun DailyGlowCard(
                         )
                     }
             )
-        } else if (glass.blur && glass.lighting) {
+        } else if (auraEnabled && glass.blur) {
             // Single BlurMaskFilter aura for API 24-30 — continuous Gaussian falloff, zero layers
             val blurPaint = remember {
                 android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -382,34 +388,41 @@ fun DailyGlowCard(
             )
         }
 
-        // Crisp hairline gradient edge + solid inner surface so text stays sharp and high-contrast
+        // Crisp hairline gradient edge (or clean solid outline for FLAT) + sharp inner surface
+        val flatBorder = MaterialTheme.colorScheme.outlineVariant
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(outerShape)
-                .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            toneBright.copy(alpha = (if (isDark) 0.48f else 0.42f) * breath),
-                            tonePeak.copy(alpha = if (isDark) 0.34f else 0.30f),
-                            toneWarm.copy(alpha = if (isDark) 0.40f else 0.34f),
-                            toneDeep.copy(alpha = if (isDark) 0.28f else 0.24f)
-                        ),
-                        start = Offset(
-                            x = if (glass.reduceMotion) 0f else cos(phase) * 180f,
-                            y = 0f
-                        ),
-                        end = Offset(
-                            x = 640f,
-                            y = if (glass.reduceMotion) 400f else 400f + sin(phase) * 160f
+                .then(
+                    if (!auraEnabled) {
+                        Modifier.background(flatBorder)
+                    } else {
+                        Modifier.background(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    toneBright.copy(alpha = (if (isDark) 0.48f else 0.42f) * breath * profileScale),
+                                    tonePeak.copy(alpha = (if (isDark) 0.34f else 0.30f) * profileScale),
+                                    toneWarm.copy(alpha = (if (isDark) 0.40f else 0.34f) * profileScale),
+                                    toneDeep.copy(alpha = (if (isDark) 0.28f else 0.24f) * profileScale)
+                                ),
+                                start = Offset(
+                                    x = if (glass.reduceMotion) 0f else cos(phase) * 180f,
+                                    y = 0f
+                                ),
+                                end = Offset(
+                                    x = 640f,
+                                    y = if (glass.reduceMotion) 400f else 400f + sin(phase) * 160f
+                                )
+                            )
                         )
-                    )
+                    }
                 )
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(if (glass.lighting) borderWidth else 0.dp)
+                    .padding(if (auraEnabled) borderWidth else 1.dp)
                     .clip(innerShape)
                     .background(baseSurface)
             ) {
@@ -439,7 +452,7 @@ fun ExpressiveWavyProgress(
         val value by transition.animateFloat(
             initialValue = 0f,
             targetValue = (2 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+            animationSpec = infiniteRepeatable(tween(VisualPrefs.ms(1100), easing = LinearEasing)),
             label = "wave_offset"
         )
         value

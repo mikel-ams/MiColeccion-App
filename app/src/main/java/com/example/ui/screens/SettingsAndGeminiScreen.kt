@@ -1,25 +1,26 @@
 package com.example.ui.screens
 
+import com.example.ui.components.InsetGroupColumn
 import com.example.ui.components.VisualOptions
 import com.example.ui.components.effectSwitch
+import com.example.ui.components.insetItemShape
 
 import android.Manifest
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.example.ui.components.ExpressiveTransitions
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.example.ui.components.optionalSharedPartBounds
-import com.example.ui.components.optionalSharedCardBounds
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.example.ui.theme.LocalGlassSettings
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -148,7 +149,6 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SettingsAndGeminiScreen(
     prefs: AppPreferences,
@@ -158,7 +158,6 @@ fun SettingsAndGeminiScreen(
     settingsViewModel: ExportAndSettingsViewModel,
     clientsViewModel: ClientsViewModel,
     geminiVault: GeminiVault,
-    onOpenDrawer: () -> Unit,
     onImportZip: () -> Unit,
     onExportBackupZip: () -> Unit,
     onSelectWorkspaceFolder: () -> Unit,
@@ -264,8 +263,8 @@ fun SettingsAndGeminiScreen(
         settingsViewModel.refreshDiagnostics()
     }
 
-    // Each configuration area has its own destination; forms remain owned by this screen.
-    var activeSection by rememberSaveable { mutableStateOf<String?>(null) }
+    // Inline expandable accordion cards keep users inside Settings without opening sub-windows.
+    var expandedSection by rememberSaveable { mutableStateOf<String?>(null) }
     val reduceMotion = LocalGlassSettings.current.reduceMotion
     val sections = listOf(
         Triple("appearance", "Apariencia y accesibilidad", Icons.Rounded.Palette),
@@ -278,75 +277,118 @@ fun SettingsAndGeminiScreen(
         Triple("diagnostics", "Diagnóstico local", Icons.Rounded.Memory)
     )
     val menuScrollState = rememberScrollState()
-    BackHandler(enabled = activeSection != null) { activeSection = null }
+    val bottomBlurVisibility = rememberBottomScrollBlurFactor(menuScrollState)
+    ReportBottomBlurVisibility("SETTINGS", bottomBlurVisibility)
+    BackHandler(enabled = expandedSection != null) { expandedSection = null }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-            AnimatedContent(
-                targetState = activeSection,
-                transitionSpec = {
-                    ExpressiveTransitions.window(reduceMotion, targetState != null, shared = true)
-                        .using(SizeTransform(clip = false))
-                },
-                label = "settings_shared_sections"
-            ) { section ->
-                val scrollState = if (section == null) menuScrollState else rememberScrollState()
-                val bottomBlurVisibility = rememberBottomScrollBlurFactor(scrollState)
-                if (section == activeSection) ReportBottomBlurVisibility("SETTINGS", bottomBlurVisibility)
-                Column(
-                    modifier = Modifier.fillMaxSize()
-                        .hazeSource(headerHazeState)
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = 16.dp)
-                        .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    if (section == null) {
-                        sections.forEachIndexed { index, (id, title, icon) ->
-                            if (index in listOf(0, 1, 3, 7)) {
-                                Text(
-                                    when (index) {
-                                        0 -> "Personalización"
-                                        1 -> "Colección"
-                                        3 -> "Servicios y organización"
-                                        else -> "Mantenimiento"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            val shape = RoundedCornerShape(24.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(headerHazeState)
+                .verticalScroll(menuScrollState)
+                .padding(horizontal = 16.dp)
+                .padding(top = measuredHeaderPad + 8.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            val groupedSections = listOf(
+                "Personalización" to sections.subList(0, 1),
+                "Colección" to sections.subList(1, 3),
+                "Servicios y organización" to sections.subList(3, 7),
+                "Mantenimiento" to sections.subList(7, sections.size)
+            )
+            groupedSections.forEach { (groupTitle, itemsInGroup) ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = groupTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                    InsetGroupColumn {
+                        itemsInGroup.forEachIndexed { localIndex, (id, title, icon) ->
+                            val isExpanded = expandedSection == id
+                            val shape = insetItemShape(localIndex, itemsInGroup.size)
+                            val cardColor by animateColorAsState(
+                                targetValue = if (isExpanded) MaterialTheme.colorScheme.surfaceContainerHighest
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                animationSpec = if (reduceMotion) snap() else tween(180),
+                                label = "settings_card_bg_$id"
+                            )
+                            val borderColor by animateColorAsState(
+                                targetValue = if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)
+                                else Color.Transparent,
+                                animationSpec = if (reduceMotion) snap() else tween(180),
+                                label = "settings_card_border_$id"
+                            )
+                            val chevronRotation by animateFloatAsState(
+                                targetValue = if (isExpanded) 180f else 0f,
+                                animationSpec = if (reduceMotion) snap() else GelMotion.snappy(),
+                                label = "settings_card_chevron_$id"
+                            )
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = cardColor,
                                 shape = shape,
-                                onClick = { activeSection = id },
-                                modifier = Modifier.fillMaxWidth()
-                                    .optionalSharedCardBounds("settings_$id", this@SharedTransitionLayout, this@AnimatedContent, shape)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, borderColor, shape)
+                                    .clip(shape)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    SettingSectionIcon(id, icon, this@SharedTransitionLayout, this@AnimatedContent)
-                                    Text(title, style = MaterialTheme.typography.titleMedium,
-                                        modifier = Modifier.weight(1f).optionalSharedPartBounds("settings_$id", "heading", this@SharedTransitionLayout, this@AnimatedContent))
-                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                    if (section == "appearance") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 64.dp)
+                                            .testTag("settings_card_$id")
+                                            .semantics {
+                                                stateDescription = if (isExpanded) "Desplegado" else "Contraído"
+                                            }
+                                            .clickable {
+                                                expandedSection = if (isExpanded) null else id
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        SettingSectionIcon(icon, selected = isExpanded)
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = if (isExpanded) FontWeight.SemiBold else FontWeight.Medium
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = if (isExpanded) "Contraer $title" else "Desplegar $title",
+                                            tint = if (isExpanded) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.rotate(chevronRotation)
+                                        )
+                                    }
+                                    AnimatedVisibility(
+                                        visible = isExpanded,
+                                        enter = if (reduceMotion) fadeIn(snap())
+                                        else expandVertically(GelMotion.smooth()) + fadeIn(tween(180)),
+                                        exit = if (reduceMotion) fadeOut(snap())
+                                        else shrinkVertically(GelMotion.smooth()) + fadeOut(tween(120))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                            )
+                                            when (id) {
+                                                "appearance" -> {
             // Appearance
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_appearance", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SettingSectionHeading("appearance", "Apariencia y accesibilidad", Icons.Rounded.Palette, this@SharedTransitionLayout, this@AnimatedContent)
                 com.example.LauncherIconPicker()
                 SegmentedSlider(
                     options = ThemeMode.entries,
@@ -464,27 +506,94 @@ fun SettingsAndGeminiScreen(
                     checked = prefs.dynamicColor,
                     onCheckedChange = { scope.launch { settingsViewModel.setDynamicColor(it) } }
                 )
-                VisualOptions()
+                VisualOptions(
+                    glassProfile = prefs.glassProfile,
+                    animationSpeed = prefs.animationSpeed,
+                    reduceMotion = prefs.reduceMotion,
+                    hapticsEnabled = prefs.hapticsEnabled,
+                    hiddenSections = prefs.hiddenHomeSections,
+                    onGlassProfile = { profile -> scope.launch { settingsViewModel.setGlassProfile(profile) } },
+                    onAnimationSpeed = { rate -> scope.launch { settingsViewModel.setAnimationSpeed(rate) } },
+                    onReduceMotion = { reduced -> scope.launch { settingsViewModel.setReduceMotion(reduced) } },
+                    onHapticsEnabled = { enabled -> scope.launch { settingsViewModel.setHapticsEnabled(enabled) } },
+                    onToggleSection = { key, visible ->
+                        val next = if (visible) prefs.hiddenHomeSections - key else prefs.hiddenHomeSections + key
+                        scope.launch { settingsViewModel.setHiddenHomeSections(next) }
+                    }
+                )
                 SettingSwitchRow(
                     title = "Reducir transparencia",
                     subtitle = "Activa superficies sólidas de alto contraste.",
                     checked = prefs.reduceTransparency,
                     onCheckedChange = { scope.launch { settingsViewModel.setReduceTransparency(it) } }
                 )
-            }
+                var showBrandCatalogSheet by remember { mutableStateOf(false) }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showBrandCatalogSheet = true }
+                        .testTag("settings_brand_icons_catalog_row")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Iconos de marcas y servicios",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${com.example.domain.model.BrandIconCatalog.all.size} SVG vía Simple Icons CDN con caché local · ${prefs.serviceIconOverrides.size} personalizado(s)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { showBrandCatalogSheet = true }) {
+                                Text("Explorar")
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf("googlegemini", "openai", "spotify", "youtube", "netflix", "canva").forEachIndexed { idx, slug ->
+                                com.example.ui.components.BrandIconBadge(
+                                    serviceName = slug,
+                                    explicitSlug = slug,
+                                    size = 36.dp,
+                                    shapeIndex = idx
+                                )
+                            }
+                        }
                     }
-                    if (section == "folder") {
+                }
+                if (showBrandCatalogSheet) {
+                    com.example.ui.components.BrandIconPickerSheet(
+                        targetTitle = "Vista previa del catálogo",
+                        currentOverrideSlug = null,
+                        detectedBrand = null,
+                        onSelectSlug = {},
+                        onDismiss = { showBrandCatalogSheet = false }
+                    )
+                }
+            }
+                                                }
+                                                "folder" -> {
             // Linked phone folder (SAF OpenDocumentTree)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_folder", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val hasFolder = !prefs.workspaceFolderUri.isNullOrBlank()
-                SettingSectionHeading("folder", "Carpeta de trabajo", Icons.Rounded.FolderOpen, this@SharedTransitionLayout, this@AnimatedContent)
                 Text(
                     text = if (hasFolder) {
                         "Vinculada: ${prefs.workspaceFolderName ?: "Carpeta seleccionada"}"
@@ -555,18 +664,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-                    }
-                    if (section == "backup") {
+                                                }
+                                                "backup" -> {
             // Data & ZIP backup
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_backup", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SettingSectionHeading("backup", "Datos y respaldo ZIP", Icons.Rounded.FolderZip, this@SharedTransitionLayout, this@AnimatedContent)
                 Text(
                     "Compatible con la estructura datos/ v1.13.3 (config JSON, fichas .md e imágenes WebP).",
                     style = MaterialTheme.typography.bodySmall,
@@ -594,18 +698,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-                    }
-                    if (section == "gemini") {
+                                                }
+                                                "gemini" -> {
             // Gemini BYOK & Biometric Vault
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_gemini", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SettingSectionHeading("gemini", "Gemini IA y bóveda biométrica", Icons.Rounded.AutoAwesome, this@SharedTransitionLayout, this@AnimatedContent)
                 Text(
                     "Opcional. Tu API key se cifra localmente con Android Keystore (AES-256-GCM) y queda excluida de copias en la nube. Palette API funciona siempre offline.",
                     style = MaterialTheme.typography.bodySmall,
@@ -768,18 +867,13 @@ fun SettingsAndGeminiScreen(
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
-                    }
-                    if (section == "groups") {
+                                                }
+                                                "groups" -> {
             // Groups & subgroups management (collapsible parent cards with per-level ordering)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_groups", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SettingSectionHeading("groups", "Grupos y subgrupos", Icons.Rounded.Groups, this@SharedTransitionLayout, this@AnimatedContent)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = newGroupInput,
@@ -954,18 +1048,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-                    }
-                    if (section == "providers") {
+                                                }
+                                                "providers" -> {
             // Providers management
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_providers", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SettingSectionHeading("providers", "Proveedores", Icons.Rounded.Storefront, this@SharedTransitionLayout, this@AnimatedContent)
                 OutlinedTextField(
                     value = newProviderInput,
                     onValueChange = { newProviderInput = it },
@@ -1012,18 +1101,13 @@ fun SettingsAndGeminiScreen(
                     }
                 }
             }
-                    }
-                    if (section == "services") {
+                                                }
+                                                "services" -> {
             // Gestión y Suscripciones (Google Sheets API v4 OAuth + payment placeholders)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_services", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SettingSectionHeading("services", "Gestión y Suscripciones", Icons.Rounded.People, this@SharedTransitionLayout, this@AnimatedContent)
                 var linksOpen by remember { mutableStateOf(false) }
                 OutlinedButton(onClick = { linksOpen = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Configurar vínculos de servicios")
@@ -1369,15 +1453,11 @@ fun SettingsAndGeminiScreen(
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
-                    }
-                    if (section == "diagnostics") {
+                                                }
+                                                "diagnostics" -> {
             // Internal Diagnostics card (v1.13.3 parity)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .optionalSharedCardBounds("settings_diagnostics", this@SharedTransitionLayout, this@AnimatedContent, RoundedCornerShape(24.dp))
-                    .liquidGlass(shape = RoundedCornerShape(24.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -1385,9 +1465,12 @@ fun SettingsAndGeminiScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(Modifier.weight(1f)) {
-                        SettingSectionHeading("diagnostics", "Diagnóstico local", Icons.Rounded.Memory, this@SharedTransitionLayout, this@AnimatedContent)
-                    }
+                    Text(
+                        "Versión: ${com.example.BuildConfig.VERSION_NAME} (build ${com.example.BuildConfig.VERSION_CODE})\nFormato compatible: datos/ v1.13.3",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
                     IconButton(
                         enabled = !isDiagnosticsBusy,
                         onClick = { settingsViewModel.refreshDiagnostics() },
@@ -1396,11 +1479,6 @@ fun SettingsAndGeminiScreen(
                         Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar diagnóstico")
                     }
                 }
-                Text(
-                    "Versión: ${com.example.BuildConfig.VERSION_NAME} (build ${com.example.BuildConfig.VERSION_CODE})\nFormato compatible: datos/ v1.13.3",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(14.dp),
@@ -1471,6 +1549,13 @@ fun SettingsAndGeminiScreen(
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1483,13 +1568,7 @@ fun SettingsAndGeminiScreen(
                 .onSizeChanged { headerHeightPx = it.height }
         ) {
             TopAppBar(
-                title = { Text(sections.firstOrNull { it.first == activeSection }?.second ?: "Ajustes", style = MaterialTheme.typography.headlineMedium) },
-                navigationIcon = {
-                    IconButton(onClick = { if (activeSection != null) activeSection = null else onOpenDrawer() }) {
-                        if (activeSection == null) Icon(Icons.Rounded.Menu, contentDescription = "Abrir menú")
-                        else Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver a Ajustes")
-                    }
-                },
+                title = { Text("Ajustes", style = MaterialTheme.typography.headlineMedium) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 windowInsets = WindowInsets(0, 0, 0, 0)
             )
@@ -1497,37 +1576,21 @@ fun SettingsAndGeminiScreen(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun SettingSectionIcon(
-    id: String,
     icon: ImageVector,
-    sharedScope: SharedTransitionScope,
-    visibilityScope: AnimatedVisibilityScope
+    selected: Boolean
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        modifier = Modifier.optionalSharedPartBounds("settings_$id", "icon", sharedScope, visibilityScope)
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(12.dp).size(24.dp))
-    }
-}
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-private fun SettingSectionHeading(
-    id: String,
-    title: String,
-    icon: ImageVector,
-    sharedScope: SharedTransitionScope,
-    visibilityScope: AnimatedVisibilityScope
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingSectionIcon(id, icon, sharedScope, visibilityScope)
-        Text(title, style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.optionalSharedPartBounds("settings_$id", "heading", sharedScope, visibilityScope))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(12.dp).size(24.dp)
+        )
     }
 }
 

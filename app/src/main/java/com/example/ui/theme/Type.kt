@@ -22,6 +22,13 @@ val InstrumentSansFontFamily = FontFamily(
     Font(R.font.instrument_sans, FontWeight.Bold)
 )
 
+val SpaceMonoFontFamily = FontFamily(
+    Font(R.font.space_mono, FontWeight.Normal),
+    Font(R.font.space_mono, FontWeight.Medium),
+    Font(R.font.space_mono, FontWeight.SemiBold),
+    Font(R.font.space_mono, FontWeight.Bold)
+)
+
 val AppTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = InstrumentSerifFontFamily,
@@ -129,25 +136,25 @@ val AppTypography = Typography(
 )
 
 val PriceMonoLarge = TextStyle(
-    fontFamily = InstrumentSansFontFamily,
+    fontFamily = SpaceMonoFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 20.sp,
+    fontSize = 19.sp,
     lineHeight = 24.sp,
-    letterSpacing = (-0.4).sp,
+    letterSpacing = (-0.5).sp,
     fontFeatureSettings = "tnum"
 )
 
 val PriceMonoMedium = TextStyle(
-    fontFamily = InstrumentSansFontFamily,
+    fontFamily = SpaceMonoFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 15.sp,
+    fontSize = 14.sp,
     lineHeight = 19.sp,
-    letterSpacing = (-0.2).sp,
+    letterSpacing = (-0.3).sp,
     fontFeatureSettings = "tnum"
 )
 
 val TechMonoStyle = TextStyle(
-    fontFamily = InstrumentSansFontFamily,
+    fontFamily = SpaceMonoFontFamily,
     fontWeight = FontWeight.Normal,
     fontSize = 12.sp,
     lineHeight = 16.sp,

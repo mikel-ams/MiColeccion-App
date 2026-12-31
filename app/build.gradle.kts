@@ -16,8 +16,8 @@ android {
     applicationId = "com.ams.thecatalog"
     minSdk = 24
     targetSdk = 37
-    versionCode = 22
-    versionName = "2.12.0"
+    versionCode = 32
+    versionName = "2.19.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -145,6 +145,7 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
+  implementation(libs.coil.svg)
   implementation(libs.haze)
   implementation(libs.haze.blur)
   // implementation(libs.converter.moshi)

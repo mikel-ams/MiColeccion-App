@@ -1,11 +1,20 @@
 package com.example.ui.screens
 
-import com.example.ui.components.GroupCovers
+import com.example.ui.components.ExpressiveImeAccessoryBar
+import com.example.ui.components.ExpressiveMorphChip
+import com.example.ui.components.FrostedBlurTokens
+import com.example.ui.components.GelMotion
+import com.example.ui.components.GroupBarMorphMath
+import com.example.ui.components.GroupHierarchyIndex
+import com.example.ui.components.UnifiedMorphingGroupBar
 import com.example.ui.components.CatalogSkeleton
-import com.example.ui.components.BloomShape
+import com.example.ui.components.bloomShape
 import com.example.ui.components.liftRow
+import com.example.ui.components.pressBounce
 import com.example.ui.components.VisualPrefs
+import com.example.ui.components.rememberDynamicPillCorner
 import com.example.ui.components.responsiveTitle
+import com.example.ui.components.viewportMorphCard
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -16,11 +25,20 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,8 +53,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -126,7 +146,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.example.data.local.MediaStorageManager
 import com.example.domain.logic.AdFormatCodec
 import com.example.domain.logic.ParsedAdProduct
@@ -168,7 +190,6 @@ import dev.chrisbanes.haze.rememberHazeState
 fun CatalogHomeScreen(
     uiState: CatalogUiState,
     mediaStorage: MediaStorageManager,
-    onOpenDrawer: () -> Unit,
     onOpenProduct: (Product, String) -> Unit,
     onNewProduct: () -> Unit,
     onLaunchImportZip: () -> Unit,
@@ -282,31 +303,29 @@ fun CatalogHomeScreen(
                     }
                 }
             },
-            navigationIcon = {
-                IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier.testTag("open_drawer_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.Menu,
-                        contentDescription = "Abrir menú",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            },
             actions = {
-                IconButton(
+                    IconButton(
                     onClick = {
                         if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleHideInternalCosts()
                     },
                     modifier = Modifier.testTag("catalog_privacy_toggle")
                 ) {
-                    Icon(
-                        imageVector = if (hideInternalCosts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = if (hideInternalCosts) "Mostrar costos y ganancias" else "Ocultar costos y ganancias",
-                        tint = if (hideInternalCosts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
+                    AnimatedContent(
+                        targetState = hideInternalCosts,
+                        transitionSpec = {
+                            if (glass.reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
+                            else (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = GelMotion.bouncy())) togetherWith
+                                (fadeOut(tween(100)) + scaleOut(targetScale = 0.72f, animationSpec = tween(100)))
+                        },
+                        label = "privacy_icon_morph"
+                    ) { hidden ->
+                        Icon(
+                            imageVector = if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (hidden) "Mostrar costos y ganancias" else "Ocultar costos y ganancias",
+                            tint = if (hidden) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
                 AnimatedContent(
                     targetState = showFolderInHeader,
@@ -386,11 +405,26 @@ fun CatalogHomeScreen(
                             CatalogViewMode.LIST -> Icons.Rounded.ViewAgenda to "Vista: Lista (toca para Compacto)"
                             CatalogViewMode.COMPACT -> Icons.Rounded.ViewList to "Vista: Compacto (toca para Cuadrícula)"
                         }
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = desc,
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                        AnimatedContent(
+                            targetState = uiState.viewMode,
+                            transitionSpec = {
+                                if (glass.reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
+                                else (fadeIn(tween(160)) + scaleIn(initialScale = 0.68f, animationSpec = GelMotion.bouncy())) togetherWith
+                                    (fadeOut(tween(100)) + scaleOut(targetScale = 0.68f, animationSpec = tween(100)))
+                            },
+                            label = "layout_icon_morph"
+                        ) { mode ->
+                            val modeIcon = when (mode) {
+                                CatalogViewMode.GRID -> Icons.Rounded.GridView
+                                CatalogViewMode.LIST -> Icons.Rounded.ViewAgenda
+                                CatalogViewMode.COMPACT -> Icons.Rounded.ViewList
+                            }
+                            Icon(
+                                imageVector = modeIcon,
+                                contentDescription = desc,
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             },
@@ -442,13 +476,67 @@ fun CatalogHomeScreen(
         val hiddenSections = VisualPrefs.hidden
         val showDiscoverySections = uiState.viewMode == CatalogViewMode.GRID &&
             uiState.filter.query.isBlank() && uiState.activeFilterCount == 0
+        val hasGroupCovers = showDiscoverySections && "groups" !in hiddenSections && uiState.groups.isNotEmpty()
+        val groupHierarchy = remember(uiState.groups, uiState.allProducts) {
+            GroupHierarchyIndex.build(uiState.groups, uiState.allProducts)
+        }
+        val groupSelection = remember(groupHierarchy, uiState.filter.groupId) {
+            groupHierarchy.resolveSelection(uiState.filter.groupId)
+        }
+        val coversLayoutState by remember(listState, hasGroupCovers, uiState.filter.groupId, uiState.groups.size) {
+            derivedStateOf {
+                val info = listState.layoutInfo
+                val coversInfo = info.visibleItemsInfo.firstOrNull { it.key == "group_covers_spacer" }
+                val passed = if (hasGroupCovers) {
+                    info.visibleItemsInfo.isNotEmpty() && coversInfo == null && listState.firstVisibleItemIndex >= 2
+                } else {
+                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 56
+                }
+                val progress = if (uiState.groups.isEmpty()) {
+                    0f
+                } else {
+                    GroupBarMorphMath.collapseProgress(
+                        coversItemVisible = coversInfo != null,
+                        coversItemOffset = coversInfo?.offset ?: 0,
+                        coversItemSize = coversInfo?.size ?: 0,
+                        coversPassed = passed,
+                        hasActiveGroup = uiState.filter.groupId != null
+                    )
+                }
+                Triple(coversInfo?.offset, passed, progress)
+            }
+        }
+        val coversOffsetPx = coversLayoutState.first
+        val coversPassed = coversLayoutState.second
+        val rawGroupCollapse = coversLayoutState.third
+        val springGroupCollapse by animateFloatAsState(
+            targetValue = rawGroupCollapse,
+            animationSpec = if (glass.reduceMotion) snap() else GelMotion.smooth(),
+            label = "group_bar_collapse_spring"
+        )
+        val groupCollapse = if (hasGroupCovers && uiState.filter.groupId == null && !glass.reduceMotion) {
+            rawGroupCollapse
+        } else {
+            springGroupCollapse
+        }
+        val pillReveal = GroupBarMorphMath.pillReveal(groupCollapse)
+        val showSubgroupsRow = groupSelection.activeRootId != null && groupSelection.activeSubgroups.isNotEmpty()
+        val extraGroupTopPad by animateDpAsState(
+            targetValue = when {
+                uiState.groups.isEmpty() || uiState.filter.groupId == null -> 0.dp
+                showSubgroupsRow -> 108.dp
+                else -> 54.dp
+            },
+            animationSpec = if (glass.reduceMotion) snap() else GelMotion.smooth(),
+            label = "group_bar_top_pad"
+        )
 
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(headerHazeState),
-            contentPadding = PaddingValues(top = measuredHeaderPad + 4.dp, bottom = 120.dp),
+            contentPadding = PaddingValues(top = measuredHeaderPad + 4.dp + extraGroupTopPad, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(if (uiState.viewMode == CatalogViewMode.COMPACT) 8.dp else 12.dp)
         ) {
             item(key = "catalog_inline_search_bar") {
@@ -475,15 +563,21 @@ fun CatalogHomeScreen(
                         } else {
                             Modifier
                         }
+                        val searchCorner = rememberDynamicPillCorner(
+                            listState = listState,
+                            expandedCorner = 28.dp,
+                            compactCorner = 16.dp
+                        )
+                        val searchShape = RoundedCornerShape(searchCorner)
                         Surface(
-                            shape = CircleShape,
+                            shape = searchShape,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
                                 .then(inlineSharedMod)
-                                .clip(CircleShape)
-                                .glassTopHighlight(shape = CircleShape, strokeWidth = 1.dp, intensity = 0.85f)
+                                .clip(searchShape)
+                                .glassTopHighlight(shape = searchShape, strokeWidth = 1.dp, intensity = 0.85f)
                                 .clickable {
                                     if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     searchOriginIsHeader = false
@@ -540,38 +634,22 @@ fun CatalogHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         item(key = "chip_filters") {
-                            FilterChip(
+                            ExpressiveMorphChip(
                                 selected = showFiltersPanel || uiState.activeFilterCount > 0,
+                                label = "Filtros",
+                                badgeCount = uiState.activeFilterCount.takeIf { it > 0 },
+                                leadingIcon = Icons.Rounded.FilterList,
                                 onClick = { showFiltersPanel = !showFiltersPanel },
-                                label = {
-                                    Text(
-                                        if (uiState.activeFilterCount > 0) "Filtros (${uiState.activeFilterCount})"
-                                        else "Filtros"
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.FilterList,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
                                 modifier = Modifier.testTag("toggle_filters_chip")
                             )
                         }
                         item(key = "chip_sort") {
                             Box {
-                                FilterChip(
+                                ExpressiveMorphChip(
                                     selected = uiState.filter.sortOption != SortOption.UPDATED_DESC,
-                                    onClick = { sortMenuOpen = true },
-                                    label = { Text(uiState.filter.sortOption.label, maxLines = 1) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.Sort,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    label = uiState.filter.sortOption.label,
+                                    leadingIcon = Icons.AutoMirrored.Rounded.Sort,
+                                    onClick = { sortMenuOpen = true }
                                 )
                                 DropdownMenu(
                                     expanded = sortMenuOpen,
@@ -590,36 +668,24 @@ fun CatalogHomeScreen(
                             }
                         }
                         item(key = "chip_import_ad") {
-                            FilterChip(
+                            ExpressiveMorphChip(
                                 selected = false,
+                                label = "Importar anuncio",
+                                leadingIcon = Icons.Rounded.ContentPaste,
                                 onClick = {
                                     adImportError = null
                                     showAdImportDialog = true
-                                },
-                                label = { Text("Importar anuncio", maxLines = 1) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.ContentPaste,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
                                 },
                                 modifier = Modifier.testTag("import_ad_chip")
                             )
                         }
                         if (uiState.filter.query.isNotBlank()) {
                             item(key = "chip_active_query") {
-                                FilterChip(
+                                ExpressiveMorphChip(
                                     selected = true,
-                                    onClick = { onQueryChange("") },
-                                    label = { Text("«${uiState.filter.query}»", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    trailingIcon = {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = "Quitar búsqueda",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+                                    label = "«${uiState.filter.query}»",
+                                    trailingIcon = Icons.Rounded.Close,
+                                    onClick = { onQueryChange("") }
                                 )
                             }
                         }
@@ -635,23 +701,18 @@ fun CatalogHomeScreen(
                                 items = uiState.searchHistory.take(6),
                                 key = { "recent_$it" }
                             ) { term ->
-                                FilterChip(
-                                    selected = uiState.filter.query.equals(term, ignoreCase = true),
+                                val isTermActive = uiState.filter.query.equals(term, ignoreCase = true)
+                                ExpressiveMorphChip(
+                                    selected = isTermActive,
+                                    label = term,
+                                    leadingIcon = Icons.Rounded.History,
                                     onClick = {
-                                        if (uiState.filter.query.equals(term, ignoreCase = true)) {
+                                        if (isTermActive) {
                                             onQueryChange("")
                                         } else {
                                             onQueryChange(term)
                                             onCommitQuery(term)
                                         }
-                                    },
-                                    label = { Text(term, maxLines = 1) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.History,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
                                     }
                                 )
                             }
@@ -729,9 +790,14 @@ fun CatalogHomeScreen(
                 }
             }
 
-            if (showDiscoverySections && "groups" !in hiddenSections && uiState.groups.isNotEmpty()) {
-                item(key = "group_covers") {
-                    GroupCovers(uiState.allProducts, uiState.groups, mediaStorage, onSelectGroup)
+            if (hasGroupCovers) {
+                item(key = "group_covers_spacer") {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(GroupBarMorphMath.EXPANDED_BAR_HEIGHT_DP.dp)
+                            .testTag("group_covers_spacer")
+                    )
                 }
             }
             if (showDiscoverySections && "daily" !in hiddenSections && uiState.dailySuggestions.isNotEmpty()) {
@@ -762,13 +828,19 @@ fun CatalogHomeScreen(
                                 val key = "suggestion_${suggestion.product.id}"
                                 val suggShape = RoundedCornerShape(24.dp)
                                 val suggImgShape = RoundedCornerShape(18.dp)
+                                val suggInteraction = remember { MutableInteractionSource() }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .pressBounce(suggInteraction, targetScale = 0.975f)
                                         .optionalSharedCardBounds(key, sharedTransitionScope, animatedVisibilityScope, suggShape)
                                         .clip(suggShape)
                                         .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.75f))
-                                        .clickable { onOpenProduct(suggestion.product, key) }
+                                        .clickable(
+                                            interactionSource = suggInteraction,
+                                            indication = androidx.compose.material3.ripple(),
+                                            onClick = { onOpenProduct(suggestion.product, key) }
+                                        )
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -945,9 +1017,18 @@ fun CatalogHomeScreen(
                     CatalogViewMode.GRID -> {
                         val rows = uiState.filteredProducts.chunked(2)
                         items(rows, key = { row -> row.joinToString("_") { it.id } }) { pair ->
+                            val rowKey = pair.joinToString("_") { it.id }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .viewportMorphCard(
+                                        listState = listState,
+                                        itemKey = rowKey,
+                                        intensity = 0.85f,
+                                        centerCornerDp = 28f,
+                                        edgeCornerDp = 18f,
+                                        tiltEnabled = true
+                                    )
                                     .padding(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -977,6 +1058,14 @@ fun CatalogHomeScreen(
                             val key = "list_${product.id}"
                             Row(
                                 modifier = Modifier
+                                    .viewportMorphCard(
+                                        listState = listState,
+                                        itemKey = key,
+                                        intensity = 0.9f,
+                                        centerCornerDp = 24f,
+                                        edgeCornerDp = 14f,
+                                        tiltEnabled = true
+                                    )
                                     .liftRow(canManualReorder, { onMoveProductUp(product.id) }, { onMoveProductDown(product.id) })
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
@@ -1028,6 +1117,14 @@ fun CatalogHomeScreen(
                             val key = "compact_${product.id}"
                             Row(
                                 modifier = Modifier
+                                    .viewportMorphCard(
+                                        listState = listState,
+                                        itemKey = key,
+                                        intensity = 0.75f,
+                                        centerCornerDp = 20f,
+                                        edgeCornerDp = 12f,
+                                        tiltEnabled = false
+                                    )
                                     .liftRow(canManualReorder, { onMoveProductUp(product.id) }, { onMoveProductDown(product.id) })
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
@@ -1075,13 +1172,63 @@ fun CatalogHomeScreen(
             }
         }
 
+        val catalogBlurExtension = if (uiState.groups.isNotEmpty() && !isSearchOpen) {
+            val activeCollapse = if (uiState.filter.groupId != null) 1f else groupCollapse
+            4.dp + 26.dp * activeCollapse
+        } else {
+            4.dp
+        }
         FloatingTopBlurHeader(
             hazeState = headerHazeState,
+            blurExtension = catalogBlurExtension,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onSizeChanged { headerHeightPx = it.height }
         ) {
             topHeaderContent()
+        }
+
+        if (uiState.groups.isNotEmpty() && !isSearchOpen) {
+            val pillTopDp = (measuredHeaderPad - FrostedBlurTokens.HeaderFadeTail + 4.dp)
+                .coerceAtLeast(statusTop + 56.dp)
+            val pinnedTopPx = with(density) { pillTopDp.toPx() }
+            val contentTopPx = with(density) { (measuredHeaderPad + 4.dp + extraGroupTopPad).toPx() }
+            val isInlineTracked = hasGroupCovers && uiState.filter.groupId == null
+            val shouldRenderBar = when {
+                isInlineTracked -> coversOffsetPx != null || coversPassed
+                else -> pillReveal > 0.02f || uiState.filter.groupId != null
+            }
+            if (shouldRenderBar) {
+                val barTopPx = if (isInlineTracked && coversOffsetPx != null) {
+                    (contentTopPx + coversOffsetPx).coerceAtLeast(pinnedTopPx)
+                } else {
+                    pinnedTopPx
+                }
+                val barAlpha = if (isInlineTracked) 1f else pillReveal.coerceIn(0f, 1f)
+                val barProgress = if (isInlineTracked) groupCollapse else 1f
+                UnifiedMorphingGroupBar(
+                    hierarchy = groupHierarchy,
+                    products = uiState.allProducts,
+                    mediaStorage = mediaStorage,
+                    selectedGroupId = uiState.filter.groupId,
+                    collapseProgress = barProgress,
+                    onSelectGroup = onSelectGroup,
+                    hazeState = headerHazeState,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset { IntOffset(0, barTopPx.roundToInt()) }
+                        .graphicsLayer {
+                            alpha = barAlpha
+                            if (!isInlineTracked && !glass.reduceMotion) {
+                                translationY = (1f - barAlpha) * (-16f * density.density)
+                                val sc = 0.94f + 0.06f * barAlpha
+                                scaleX = sc
+                                scaleY = sc
+                                transformOrigin = TransformOrigin(0.5f, 0f)
+                            }
+                        }
+                )
+            }
         }
 
         // Solid full-screen search overlay morphed from the circular header button
@@ -1227,7 +1374,8 @@ fun CatalogHomeScreen(
 
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -1346,44 +1494,44 @@ fun CatalogHomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    FilterChip(
+                                    ExpressiveMorphChip(
                                         selected = uiState.filter.availability == AvailabilityStatus.AVAILABLE,
+                                        label = "Disponibles",
                                         onClick = {
                                             onSelectAvailability(AvailabilityStatus.AVAILABLE)
                                             keyboardController?.hide()
                                             isSearchOpen = false
-                                        },
-                                        label = { Text("Disponibles") }
+                                        }
                                     )
-                                    FilterChip(
+                                    ExpressiveMorphChip(
                                         selected = uiState.filter.availability == AvailabilityStatus.ON_ORDER,
+                                        label = "Por encargo",
                                         onClick = {
                                             onSelectAvailability(AvailabilityStatus.ON_ORDER)
                                             keyboardController?.hide()
                                             isSearchOpen = false
-                                        },
-                                        label = { Text("Por encargo") }
+                                        }
                                     )
-                                    FilterChip(
+                                    ExpressiveMorphChip(
                                         selected = false,
-                                        onClick = { onQueryChange(ProductCondition.NEW.label) },
-                                        label = { Text("Nuevos") }
+                                        label = "Nuevos",
+                                        onClick = { onQueryChange(ProductCondition.NEW.label) }
                                     )
-                                    FilterChip(
+                                    ExpressiveMorphChip(
                                         selected = false,
-                                        onClick = { onQueryChange("2da Mano") },
-                                        label = { Text("2da Mano") }
+                                        label = "2da Mano",
+                                        onClick = { onQueryChange("2da Mano") }
                                     )
                                     popularTags.forEach { tag ->
-                                        FilterChip(
+                                        ExpressiveMorphChip(
                                             selected = false,
+                                            label = tag,
                                             onClick = {
                                                 onQueryChange(tag)
                                                 onCommitQuery(tag)
                                                 keyboardController?.hide()
                                                 isSearchOpen = false
-                                            },
-                                            label = { Text(tag) }
+                                            }
                                         )
                                     }
                                 }
@@ -1423,6 +1571,24 @@ fun CatalogHomeScreen(
                         }
                         Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
                     }
+                    val isSearchImeOpen = WindowInsets.ime.getBottom(density) > 0
+                    ExpressiveImeAccessoryBar(
+                        visible = isSearchImeOpen,
+                        quickChips = popularTags.take(4).ifEmpty { listOf("Gemini", "Spotify", "Netflix", "Disponible") },
+                        onQuickChip = { chip ->
+                            onQueryChange(chip)
+                            onCommitQuery(chip)
+                        },
+                        onClear = if (uiState.filter.query.isNotEmpty()) {
+                            { onQueryChange("") }
+                        } else null,
+                        onDone = {
+                            val trimmed = uiState.filter.query.trim()
+                            if (trimmed.isNotEmpty()) onCommitQuery(trimmed)
+                            keyboardController?.hide()
+                            isSearchOpen = false
+                        }
+                    )
                 }
             }
         }
@@ -1508,10 +1674,24 @@ private fun EmptyCatalogWelcome(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val welcomeReduced = LocalGlassSettings.current.reduceMotion
+                val welcomeBreath = if (welcomeReduced) 1f else {
+                    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "welcome_burst")
+                    pulse.animateFloat(
+                        initialValue = 0.96f,
+                        targetValue = 1.04f,
+                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                            animation = tween(VisualPrefs.ms(2600)),
+                            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                        ),
+                        label = "welcome_burst_scale"
+                    ).value
+                }
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(BloomShape)
+                        .size(78.dp)
+                        .graphicsLayer { scaleX = welcomeBreath; scaleY = welcomeBreath }
+                        .clip(bloomShape())
                         .background(
                             Brush.linearGradient(
                                 listOf(

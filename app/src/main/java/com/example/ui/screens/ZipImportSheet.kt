@@ -74,8 +74,16 @@ fun ZipImportSheet(
             if (state !is ZipModalState.Working) onDismiss()
         },
         sheetState = sheetState,
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.38f),
+        dragHandle = {
+            androidx.compose.material3.BottomSheetDefaults.DragHandle(
+                width = 54.dp,
+                height = 6.dp,
+                color = MaterialTheme.colorScheme.primary
+            )
+        },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+        shape = RoundedCornerShape(topStart = 42.dp, topEnd = 42.dp)
     ) {
         Column(
             modifier = Modifier
@@ -389,7 +397,7 @@ private fun SummaryStatChip(
         ) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             Column {
-                Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(value, style = com.example.ui.theme.PriceMonoLarge, color = MaterialTheme.colorScheme.onSurface)
                 Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

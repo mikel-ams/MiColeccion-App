@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inventory2
@@ -206,65 +208,84 @@ fun ProductDetailScreen(
                 .padding(top = measuredHeaderPad + 4.dp, bottom = navBottomPad + 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Expressive M3 Centered Hero Carousel for multi-image gallery
-            val heroShape = RoundedCornerShape(26.dp)
+            // Expressive M3 Centered Hero Carousel with scroll-reactive shape & subtle parallax
+            val scrollFraction by remember(scrollState) {
+                androidx.compose.runtime.derivedStateOf {
+                    (scrollState.value / 420f).coerceIn(0f, 1f)
+                }
+            }
+            val heroCornerDp = if (glass.reduceMotion) 28f else (32f - 14f * scrollFraction)
+            val heroScale = if (glass.reduceMotion) 1f else (1f - 0.035f * scrollFraction)
+            val heroShape = RoundedCornerShape(heroCornerDp.dp)
             var photo by remember(product.id) { mutableStateOf<Int?>(null) }
             photo?.let { index ->
                 val paths = if (galleryImages.size > 1) galleryImages.mapNotNull { it.relativePath }
                     else listOfNotNull(product.coverImagePath)
                 PhotoViewer(paths, index, product.name, mediaStorage) { photo = null }
             }
-            if (galleryImages.size > 1) {
-                val galleryState = rememberCarouselState { galleryImages.size }
-                HorizontalCenteredHeroCarousel(
-                    state = galleryState,
-                    itemSpacing = 10.dp,
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(268.dp)
-                ) { index ->
-                    val img = galleryImages[index]
-                    val imgMod = if (index == 0 && sharedSourceKey != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = heroScale
+                        scaleY = heroScale
+                        if (!glass.reduceMotion) {
+                            translationY = scrollState.value * 0.08f
+                        }
+                    }
+            ) {
+                if (galleryImages.size > 1) {
+                    val galleryState = rememberCarouselState { galleryImages.size }
+                    HorizontalCenteredHeroCarousel(
+                        state = galleryState,
+                        itemSpacing = 10.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(268.dp)
+                    ) { index ->
+                        val img = galleryImages[index]
+                        val imgMod = if (index == 0 && sharedSourceKey != null) {
+                            Modifier
+                                .fillMaxSize()
+                                .maskClip(heroShape)
+                                .optionalSharedImageElement(sharedSourceKey, sharedTransitionScope, animatedVisibilityScope, heroShape)
+                                .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
+                        } else {
+                            Modifier
+                                .fillMaxSize()
+                                .maskClip(heroShape)
+                                .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
+                        }
+                        ProductCoverImage(
+                            relativePath = img.relativePath,
+                            contentDescription = product.name,
+                            mediaStorage = mediaStorage,
+                            modifier = imgMod.clickable { photo = index }
+                        )
+                    }
+                } else {
+                    val imgMod = if (sharedSourceKey != null) {
                         Modifier
-                            .fillMaxSize()
-                            .maskClip(heroShape)
+                            .fillMaxWidth()
+                            .aspectRatio(1.18f)
+                            .clip(heroShape)
                             .optionalSharedImageElement(sharedSourceKey, sharedTransitionScope, animatedVisibilityScope, heroShape)
                             .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
                     } else {
                         Modifier
-                            .fillMaxSize()
-                            .maskClip(heroShape)
+                            .fillMaxWidth()
+                            .aspectRatio(1.18f)
+                            .clip(heroShape)
                             .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
                     }
                     ProductCoverImage(
-                        relativePath = img.relativePath,
+                        relativePath = product.coverImagePath,
                         contentDescription = product.name,
                         mediaStorage = mediaStorage,
-                        modifier = imgMod.clickable { photo = index }
+                        modifier = imgMod.clickable(enabled = !product.coverImagePath.isNullOrBlank()) { photo = 0 }
                     )
                 }
-            } else {
-                val imgMod = if (sharedSourceKey != null) {
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1.18f)
-                        .clip(heroShape)
-                        .optionalSharedImageElement(sharedSourceKey, sharedTransitionScope, animatedVisibilityScope, heroShape)
-                        .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1.18f)
-                        .clip(heroShape)
-                        .glassTopHighlight(shape = heroShape, strokeWidth = 1.dp, intensity = 0.7f)
-                }
-                ProductCoverImage(
-                    relativePath = product.coverImagePath,
-                    contentDescription = product.name,
-                    mediaStorage = mediaStorage,
-                    modifier = imgMod.clickable(enabled = !product.coverImagePath.isNullOrBlank()) { photo = 0 }
-                )
             }
 
             Row(
@@ -1050,6 +1071,73 @@ fun ProductEditorScreen(
                     .testTag("editor_name_input")
             )
 
+            // Brand icon auto-detection & manual picker (CDN + local cache)
+            val editorOverrides = com.example.ui.components.LocalBrandIconOverrides.current
+            val editorIconSaver = com.example.ui.components.LocalBrandIconOverrideSaver.current
+            var showEditorIconPicker by remember { mutableStateOf(false) }
+            val editorIconKey = remember(uiState.productId, uiState.name) {
+                uiState.productId?.let { com.example.domain.model.BrandIconCatalog.overrideKeyForProduct(it) }
+                    ?: com.example.domain.model.BrandIconCatalog.overrideKeyForService(uiState.name)
+            }
+            val detectedEditorBrand = remember(uiState.name) {
+                com.example.domain.model.BrandIconCatalog.resolve(uiState.name)
+            }
+            val activeEditorSlug = editorOverrides[editorIconKey]
+            val resolvedEditorBrand = remember(activeEditorSlug, detectedEditorBrand) {
+                activeEditorSlug?.let(com.example.domain.model.BrandIconCatalog.bySlug::get) ?: detectedEditorBrand
+            }
+            if (editorIconSaver != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showEditorIconPicker = true }
+                        .testTag("editor_brand_icon_row")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        com.example.ui.components.BrandIconBadge(
+                            serviceName = uiState.name.ifBlank { "Servicio" },
+                            productId = uiState.productId,
+                            explicitSlug = activeEditorSlug,
+                            size = 42.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = resolvedEditorBrand?.displayName ?: "Icono de marca automático",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = when {
+                                    activeEditorSlug != null -> "Personalizado · toca para cambiar o restaurar"
+                                    detectedEditorBrand != null -> "Detectado automáticamente · toca para elegir otro"
+                                    else -> "Toca para elegir entre ${com.example.domain.model.BrandIconCatalog.all.size} marcas"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { showEditorIconPicker = true }) {
+                            Text("Cambiar")
+                        }
+                    }
+                }
+            }
+            if (showEditorIconPicker && editorIconSaver != null) {
+                com.example.ui.components.BrandIconPickerSheet(
+                    targetTitle = uiState.name.ifBlank { "Producto" },
+                    currentOverrideSlug = activeEditorSlug,
+                    detectedBrand = detectedEditorBrand,
+                    onSelectSlug = { slug -> editorIconSaver(editorIconKey, slug) },
+                    onDismiss = { showEditorIconPicker = false }
+                )
+            }
+
             // Suppliers at top section (mandatory business rule)
             if (providers.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1160,7 +1248,11 @@ fun ProductEditorScreen(
                 testTagPrefix = "modality_seg"
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            var showNumericPad by remember { mutableStateOf(false) }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedTextField(
                     value = uiState.primaryPriceText,
                     onValueChange = viewModel::updatePrimaryPrice,
@@ -1177,6 +1269,19 @@ fun ProductEditorScreen(
                         .weight(1.7f)
                         .testTag("editor_price_input")
                 )
+                IconButton(
+                    onClick = { showNumericPad = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .liquidGlass(shape = RoundedCornerShape(16.dp))
+                        .testTag("editor_open_numpad_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Dialpad,
+                        contentDescription = "Abrir teclado numérico Expressive",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 OutlinedTextField(
                     value = uiState.currency,
                     onValueChange = viewModel::updateCurrency,
@@ -1184,6 +1289,15 @@ fun ProductEditorScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f)
+                )
+            }
+            if (showNumericPad) {
+                com.example.ui.components.ExpressiveNumericPadSheet(
+                    title = "Precio principal",
+                    initialValue = uiState.primaryPriceText,
+                    suffixLabel = uiState.currency.ifBlank { "USD" },
+                    onConfirm = { newVal -> viewModel.updatePrimaryPrice(newVal) },
+                    onDismiss = { showNumericPad = false }
                 )
             }
 
@@ -1658,6 +1772,25 @@ fun ProductEditorScreen(
                 targetVisibility = rememberBottomScrollBlurFactor(editorScrollState),
                 height = navBottomPad + 42.dp,
                 edgeBg = edgeBg
+            )
+
+            val editorFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
+            val editorKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+            val isEditorImeOpen = WindowInsets.ime.getBottom(density) > 0
+            com.example.ui.components.ExpressiveImeAccessoryBar(
+                visible = isEditorImeOpen,
+                quickChips = listOf("Pro", "Plus", "Premium", "Family", "4K", "1 mes"),
+                onQuickChip = { suffix ->
+                    val curr = uiState.name.trimEnd()
+                    if (!curr.contains(suffix, ignoreCase = true)) {
+                        viewModel.updateName(if (curr.isEmpty()) suffix else "$curr $suffix")
+                    }
+                },
+                onDone = {
+                    editorKeyboard?.hide()
+                    editorFocusManager.clearFocus()
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
         }

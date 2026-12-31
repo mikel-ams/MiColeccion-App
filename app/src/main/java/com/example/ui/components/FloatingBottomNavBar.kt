@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Spacer
+import com.example.ui.theme.GlassProfile
 import com.example.ui.theme.LocalGlassSettings
 import com.example.ui.theme.glassTopHighlight
 import dev.chrisbanes.haze.HazeInput
@@ -76,9 +79,91 @@ data class FloatingNavItem<T>(
     val iconContent: (@Composable (selected: Boolean, tint: Color, pressed: Boolean, tapTrigger: Int) -> Unit)? = null
 )
 
+data class FloatingNavBarLayout(
+    val outerWidthDp: Float,
+    val innerWidthDp: Float,
+    val activeWidthDp: Float,
+    val inactiveWidthDp: Float,
+    val pillOffsetDp: Float
+)
+
+/**
+ * Pure geometry model for the floating bottom navigation pill.
+ * Guarantees at least ~88% of screen width on handhelds (capped for wide windows),
+ * keeps the active tab sized to its bold label with symmetric padding, and divides
+ * all remaining space evenly across the inactive tabs so edges stay locked together.
+ */
+object FloatingNavBarMath {
+    const val BAR_HEIGHT_DP = 56f
+    const val OUTER_MARGIN_DP = 12f
+    const val INNER_PAD_DP = 4f
+    const val MIN_BAR_WIDTH_FRACTION = 0.88f
+    const val MAX_BAR_WIDTH_DP = 460f
+    const val MIN_INACTIVE_WIDTH_DP = 48f
+    const val ACTIVE_ICON_DP = 22f
+    const val ACTIVE_ICON_LABEL_GAP_DP = 6f
+    const val ACTIVE_HORIZONTAL_PAD_DP = 14f
+    const val ACTIVE_SAFETY_SLACK_DP = 4f
+    const val ACTIVE_CHROME_DP =
+        ACTIVE_HORIZONTAL_PAD_DP * 2f + ACTIVE_ICON_DP + ACTIVE_ICON_LABEL_GAP_DP + ACTIVE_SAFETY_SLACK_DP
+    const val ACTIVE_MIN_WIDTH_DP = 96f
+
+    fun compute(
+        containerWidthDp: Float,
+        itemCount: Int,
+        selectedIndex: Int,
+        activeLabelWidthDp: Float
+    ): FloatingNavBarLayout {
+        if (itemCount <= 0 || containerWidthDp <= 0f) {
+            return FloatingNavBarLayout(0f, 0f, 0f, 0f, 0f)
+        }
+        val safeSelected = selectedIndex.coerceIn(0, itemCount - 1)
+        val availableOuter = (containerWidthDp - OUTER_MARGIN_DP * 2f).coerceAtLeast(0f)
+        val maxOuter = minOf(availableOuter, MAX_BAR_WIDTH_DP)
+        val desiredMinOuter = (containerWidthDp * MIN_BAR_WIDTH_FRACTION).coerceAtMost(maxOuter)
+        val innerPadTotal = INNER_PAD_DP * 2f
+        val maxInner = (maxOuter - innerPadTotal).coerceAtLeast(0f)
+
+        if (itemCount == 1) {
+            val outer = desiredMinOuter.coerceAtLeast(
+                (activeLabelWidthDp + ACTIVE_CHROME_DP + innerPadTotal)
+                    .coerceAtLeast(ACTIVE_MIN_WIDTH_DP + innerPadTotal)
+            ).coerceAtMost(maxOuter)
+            val inner = (outer - innerPadTotal).coerceAtLeast(0f)
+            return FloatingNavBarLayout(outer, inner, inner, 0f, 0f)
+        }
+
+        val minInactive = minOf(MIN_INACTIVE_WIDTH_DP, maxInner / itemCount.toFloat())
+        val rawActive = (activeLabelWidthDp.coerceAtLeast(0f) + ACTIVE_CHROME_DP)
+            .coerceAtLeast(minOf(ACTIVE_MIN_WIDTH_DP, maxInner))
+        val neededOuter = rawActive + minInactive * (itemCount - 1) + innerPadTotal
+        val outerWidth = maxOf(desiredMinOuter, neededOuter).coerceIn(0f, maxOuter)
+        val innerWidth = (outerWidth - innerPadTotal).coerceAtLeast(0f)
+
+        val maxActiveAllowed = (innerWidth - minInactive * (itemCount - 1))
+            .coerceAtLeast(innerWidth / itemCount.toFloat())
+        val activeWidth = rawActive.coerceIn(
+            minOf(innerWidth / itemCount.toFloat(), maxActiveAllowed),
+            maxActiveAllowed
+        )
+        val inactiveWidth = ((innerWidth - activeWidth) / (itemCount - 1).toFloat())
+            .coerceAtLeast(0f)
+        val pillOffset = inactiveWidth * safeSelected
+
+        return FloatingNavBarLayout(
+            outerWidthDp = outerWidth,
+            innerWidthDp = innerWidth,
+            activeWidthDp = activeWidth,
+            inactiveWidthDp = inactiveWidth,
+            pillOffsetDp = pillOffset
+        )
+    }
+}
+
 /**
  * Floating M3 Expressive bottom navigation pill with strong full-bleed Haze backdrop blur,
- * crisp translucent crystal tint, exact-shape 2.5D top highlight, and an expanding selected tab.
+ * crisp translucent crystal tint, exact-shape 2.5D top highlight, balanced uniform inactive
+ * slots, and a bold expanding selected tab.
  */
 @Composable
 fun <T> FloatingBottomNavBar(
@@ -94,20 +179,26 @@ fun <T> FloatingBottomNavBar(
     val colorScheme = MaterialTheme.colorScheme
     val selectedIndex = items.indexOfFirst { it.value == selected }.coerceAtLeast(0)
 
-    // Approved medium floating bar: tonal glass in the active theme.
+    val profile = glass.effectiveProfile
     val navSurfaceBase = colorScheme.surfaceContainerHigh
     val navSurfaceSolid = colorScheme.surfaceContainerHigh
     val navContentUnselected = colorScheme.onSurface
 
-    val crystalTint = navSurfaceBase.copy(
-        alpha = if (glass.isDark) 0.69f else 0.70f
-    )
-    val saturationFilter = remember { FrostedBlurTokens.gentleSaturationFilter() }
+    val crystalTintAlpha = when (profile) {
+        GlassProfile.LIQUID -> if (glass.isDark) 0.56f else 0.58f
+        GlassProfile.FROSTED -> if (glass.isDark) 0.69f else 0.72f
+        GlassProfile.FLAT -> 1.0f
+    }
+    val navBlurRadius = profile.navBlurDp.dp
+    val crystalTint = navSurfaceBase.copy(alpha = crystalTintAlpha)
+    val saturationFilter = remember(profile) {
+        FrostedBlurTokens.liquidSaturationFilter(if (profile == GlassProfile.LIQUID) 1.58f else 1.28f)
+    }
     val contrastFilter = remember { FrostedBlurTokens.navBackdropContrastFilter() }
-    val hazeStyle = remember(crystalTint, navSurfaceBase, glass.isDark, saturationFilter, contrastFilter) {
+    val hazeStyle = remember(crystalTint, navSurfaceBase, navBlurRadius, glass.isDark, saturationFilter, contrastFilter) {
         HazeBlurStyle {
-            blurEnabled(true)
-            blurRadius(FrostedBlurTokens.NavPillBlurRadius)
+            blurEnabled(navBlurRadius > 0.dp)
+            blurRadius(navBlurRadius)
             backgroundColor(navSurfaceBase)
             colorEffects(
                 listOf(
@@ -131,88 +222,146 @@ fun <T> FloatingBottomNavBar(
                 style = hazeStyle
             )
             .border(
-                width = 1.dp,
-                brush = if (!glass.lighting) androidx.compose.ui.graphics.SolidColor(colorScheme.outlineVariant) else Brush.verticalGradient(
-                    listOf(
-                        if (glass.isDark) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.28f),
-                        colorScheme.primary.copy(alpha = 0.28f),
-                        if (glass.isDark) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.10f)
+                width = if (profile == GlassProfile.LIQUID) 1.15.dp else 1.dp,
+                brush = if (!glass.useRimHighlight) {
+                    androidx.compose.ui.graphics.SolidColor(colorScheme.outlineVariant)
+                } else {
+                    Brush.verticalGradient(
+                        listOf(
+                            if (glass.isDark) Color.White.copy(alpha = if (profile == GlassProfile.LIQUID) 0.28f else 0.16f)
+                            else Color.White.copy(alpha = if (profile == GlassProfile.LIQUID) 0.65f else 0.42f),
+                            colorScheme.primary.copy(alpha = if (profile == GlassProfile.LIQUID) 0.36f else 0.24f),
+                            if (glass.isDark) Color.Black.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.12f)
+                        )
                     )
-                ),
+                },
                 shape = CircleShape
             )
-            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.2.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
-    } else if (glass.reduceTransparency) {
+            .glassTopHighlight(
+                shape = CircleShape,
+                strokeWidth = 1.2.dp,
+                intensity = if (glass.isDark) 0.65f else 0.95f
+            )
+    } else if (profile == GlassProfile.FLAT || glass.reduceTransparency) {
         Modifier
             .clip(CircleShape)
             .background(navSurfaceSolid, CircleShape)
             .border(1.dp, colorScheme.outlineVariant, CircleShape)
-            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.dp, intensity = .6f)
     } else {
         Modifier
             .clip(CircleShape)
             .background(navSurfaceBase.copy(alpha = 0.94f), CircleShape)
             .border(1.dp, colorScheme.outlineVariant, CircleShape)
-            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.15.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
+            .glassTopHighlight(
+                shape = CircleShape,
+                strokeWidth = 1.15.dp,
+                intensity = if (glass.isDark) 0.55f else 0.85f
+            )
     }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         val density = LocalDensity.current
         val fontScale = density.fontScale
         val measurer = rememberTextMeasurer()
-        val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+        val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
         val activeLabel = items[selectedIndex].label
         val labelWidth = remember(measurer, activeLabel, labelStyle, density) {
             with(density) {
                 measurer.measure(activeLabel, style = labelStyle, maxLines = 1).size.width.toDp()
             }
         }
-        val available = (maxWidth - 10.dp).coerceAtLeast(0.dp)
-        val compactWidth = minOf(48.dp, available / items.size.toFloat())
-        // Matches R02.2 cumulative diff (14dp horizontal padding + 24dp icon + 5dp spacer + 5dp margin).
-        val targetExpanded = (labelWidth + 48.dp)
-            .coerceAtLeast(compactWidth)
-            .coerceAtMost((available - compactWidth * (items.size - 1)).coerceAtLeast(compactWidth))
-        // All widths and the indicator share the same bounded curve, so their edges stay aligned
-        // even when the user taps another destination before the current transition finishes.
+        val layout = remember(maxWidth, items.size, selectedIndex, labelWidth) {
+            FloatingNavBarMath.compute(
+                containerWidthDp = maxWidth.value,
+                itemCount = items.size,
+                selectedIndex = selectedIndex,
+                activeLabelWidthDp = labelWidth.value
+            )
+        }
+        // Outer width, active pill, and per-tab weights share the same spring curve so every
+        // edge stays locked together even during rapid consecutive taps.
         val widthSpec: androidx.compose.animation.core.AnimationSpec<Dp> =
             if (glass.reduceMotion) tween(0) else GelMotion.smooth()
-        val expandedWidth by animateDpAsState(
-            targetValue = targetExpanded,
+        val weightSpec: androidx.compose.animation.core.AnimationSpec<Float> =
+            if (glass.reduceMotion) tween(0) else GelMotion.smooth()
+
+        val animatedOuterWidth by animateDpAsState(
+            targetValue = layout.outerWidthDp.dp,
+            animationSpec = widthSpec,
+            label = "floating_nav_outer_width"
+        )
+        val animatedActiveWidth by animateDpAsState(
+            targetValue = layout.activeWidthDp.dp,
             animationSpec = widthSpec,
             label = "floating_nav_expanded_width"
         )
+        val animatedWeights = items.mapIndexed { index, item ->
+            key(item.value) {
+                val w by animateFloatAsState(
+                    targetValue = if (index == selectedIndex) 1f else 0f,
+                    animationSpec = weightSpec,
+                    label = "floating_nav_weight_$index"
+                )
+                w
+            }
+        }
+        val weightSum = animatedWeights.sum().coerceAtLeast(0.0001f)
+        val innerPad = FloatingNavBarMath.INNER_PAD_DP.dp
+        val maxOuterCap = (maxWidth - FloatingNavBarMath.OUTER_MARGIN_DP.dp * 2f)
+            .coerceAtLeast(0.dp)
+            .coerceAtMost(FloatingNavBarMath.MAX_BAR_WIDTH_DP.dp)
+
         BoxWithConstraints(
             modifier = Modifier
-                .width((expandedWidth + compactWidth * (items.size - 1) + 10.dp).coerceAtMost(maxWidth))
-                .height(66.dp)
+                .width(animatedOuterWidth.coerceIn(0.dp, maxOuterCap))
+                .height(FloatingNavBarMath.BAR_HEIGHT_DP.dp)
                 .shadow(
-                    elevation = if (glass.isDark) 22.dp else 14.dp,
+                    elevation = if (glass.isDark) 20.dp else 12.dp,
                     shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.42f),
-                    spotColor = Color.Black.copy(alpha = 0.42f)
+                    ambientColor = Color.Black.copy(alpha = 0.40f),
+                    spotColor = Color.Black.copy(alpha = 0.40f)
                 )
                 .then(surfaceModifier)
-                .padding(5.dp)
+                .padding(innerPad)
         ) {
             val count = items.size
+            val liveInnerWidth = maxWidth
+            val liveActiveWidth = animatedActiveWidth.coerceIn(0.dp, liveInnerWidth)
+            val liveInactiveWidth = if (count > 1) {
+                ((liveInnerWidth - liveActiveWidth) / (count - 1).toFloat()).coerceAtLeast(0.dp)
+            } else {
+                0.dp
+            }
             val pillOffset by animateDpAsState(
-                targetValue = compactWidth * selectedIndex,
+                targetValue = layout.pillOffsetDp.dp,
                 animationSpec = widthSpec,
                 label = "floating_nav_pill_offset"
             )
+            val maxPillOffset = (liveInnerWidth - liveActiveWidth).coerceAtLeast(0.dp)
 
+            val pillScaleY = remember { androidx.compose.animation.core.Animatable(1f) }
+            androidx.compose.runtime.LaunchedEffect(selectedIndex, glass.reduceMotion) {
+                if (!glass.reduceMotion) {
+                    pillScaleY.snapTo(0.88f)
+                    pillScaleY.animateTo(1f, GelMotion.bouncy())
+                } else {
+                    pillScaleY.snapTo(1f)
+                }
+            }
             Box(
                 modifier = Modifier
-                    .offset(x = pillOffset.coerceIn(0.dp, compactWidth * (count - 1)))
-                    .width(expandedWidth)
+                    .offset(x = pillOffset.coerceIn(0.dp, maxPillOffset))
+                    .width(liveActiveWidth)
                     .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleY = pillScaleY.value
+                    }
                     .clip(CircleShape)
                     .background(colorScheme.primary)
                     .glassTopHighlight(
@@ -233,11 +382,9 @@ fun <T> FloatingBottomNavBar(
                 items.forEachIndexed { index, item ->
                     key(item.value) {
                         val isSelected = index == selectedIndex
-                        val itemWidth by animateDpAsState(
-                            targetValue = if (isSelected) targetExpanded else compactWidth,
-                            animationSpec = widthSpec,
-                            label = "floating_nav_item_width"
-                        )
+                        val normalizedWeight = (animatedWeights[index] / weightSum).coerceIn(0f, 1f)
+                        val itemWidth = liveInactiveWidth +
+                            (liveActiveWidth - liveInactiveWidth) * normalizedWeight
                         val tint by animateColorAsState(
                             targetValue = if (isSelected) colorScheme.onPrimary
                             else navContentUnselected.copy(alpha = 0.90f),
@@ -261,14 +408,18 @@ fun <T> FloatingBottomNavBar(
                                     interactionSource = interaction,
                                     indication = ripple(color = tint),
                                     onClick = {
-                                        if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (glass.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         if (isSelected) tapTrigger++ else onSelect(item.value)
                                     }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = selectionPulse(pressed && !glass.reduceMotion).padding(horizontal = 7.dp),
+                                modifier = Modifier
+                                    .pressBounce(interaction, enabled = !glass.reduceMotion, targetScale = 0.93f)
+                                    .padding(
+                                        horizontal = if (isSelected) FloatingNavBarMath.ACTIVE_HORIZONTAL_PAD_DP.dp else 8.dp
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val customIcon = item.iconContent
@@ -279,21 +430,21 @@ fun <T> FloatingBottomNavBar(
                                         imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                                         contentDescription = null,
                                         tint = tint,
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(FloatingNavBarMath.ACTIVE_ICON_DP.dp)
                                     )
                                 }
                                 AnimatedVisibility(
                                     visible = isSelected,
                                     enter = if (glass.reduceMotion) EnterTransition.None else
-                                        fadeIn(tween(durationMillis = 140, delayMillis = 70)),
+                                        fadeIn(tween(durationMillis = 140, delayMillis = 60)),
                                     exit = ExitTransition.None
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Spacer(Modifier.width(5.dp))
+                                        Spacer(Modifier.width(FloatingNavBarMath.ACTIVE_ICON_LABEL_GAP_DP.dp))
                                         Text(
                                             text = item.label,
                                             style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.Bold
                                             ),
                                             color = tint,
                                             maxLines = if (fontScale > 1.3f) 2 else 1,
