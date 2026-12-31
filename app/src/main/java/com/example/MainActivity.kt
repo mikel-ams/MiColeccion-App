@@ -413,9 +413,11 @@ private fun MiColeccionRoot(
         val drawerBaseColor = MaterialTheme.colorScheme.surface
         val drawerAmberTint = drawerBaseColor.copy(alpha = FrostedBlurTokens.drawerTintAlpha())
         val bottomBlurRegistry = remember { BottomBlurRegistry() }
-        val drawerHazeStyle = remember(drawerBaseColor, drawerAmberTint, isLightDrawer, prefs.reduceTransparency) {
+        val drawerGlass = com.example.ui.theme.LocalGlassSettings.current
+        val drawerBlur = drawerGlass.useGlassEffect && !drawerGlass.reduceTransparency
+        val drawerHazeStyle = remember(drawerBaseColor, drawerAmberTint, isLightDrawer, drawerBlur) {
             HazeBlurStyle {
-                blurEnabled(!prefs.reduceTransparency)
+                blurEnabled(drawerBlur)
                 blurRadius(FrostedBlurTokens.DrawerBlurRadius)
                 backgroundColor(drawerBaseColor)
                 colorEffects(listOf(HazeColorEffect.tint(drawerAmberTint)))
@@ -429,13 +431,13 @@ private fun MiColeccionRoot(
             gesturesEnabled = subRoute is SubRoute.None && !isAnySearchOpen,
             drawerContent = {
                 ModalDrawerSheet(
-                    drawerContainerColor = if (prefs.reduceTransparency) MaterialTheme.colorScheme.surfaceContainerLow else Color.Transparent,
+                    drawerContainerColor = if (prefs.reduceTransparency) MaterialTheme.colorScheme.surfaceContainerLow else if (drawerBlur) Color.Transparent else drawerBaseColor.copy(alpha = .96f),
                     drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
                     modifier = Modifier
                         .width(296.dp)
                         .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
                         .then(
-                            if (!prefs.reduceTransparency) {
+                            if (drawerBlur) {
                                 Modifier
                                     .hazeBlur(
                                         input = HazeInput.Sources(hazeState),
@@ -909,7 +911,7 @@ private fun MiColeccionRoot(
                     }
 
                     // Scroll-aware frosted blur band along bottom viewport edge (hides completely at scroll end)
-                    if (!prefs.reduceTransparency && subRoute is SubRoute.None && !isAnySearchOpen && !isImeVisible) {
+                    if (subRoute is SubRoute.None && !isAnySearchOpen && !isImeVisible) {
                         val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         ProgressiveBottomBlurBand(
                             hazeState = hazeState,

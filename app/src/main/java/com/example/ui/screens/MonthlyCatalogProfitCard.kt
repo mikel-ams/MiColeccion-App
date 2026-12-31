@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.ProfitMeter
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -23,9 +25,8 @@ internal fun MonthlyCatalogProfitCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Rentabilidad mensual estimada", style = MaterialTheme.typography.titleLarge)
             Text(if (summary.matchedCostClientsCount == summary.totalClientsCount) "Ganancia mensual" else "Ganancia parcial (faltan costos)")
-            Text(usd(summary.totalProfitUsd), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+            ProfitMeter(usd(summary.totalProfitUsd), summary.matchedCostClientsCount, summary.totalClientsCount)
             Text("Ingresos mensuales: ${usd(summary.totalRevenueUsd)} · Costos confirmados: ${usd(summary.totalCostUsd)}")
-            Text("${summary.matchedCostClientsCount} de ${summary.totalClientsCount} suscripciones calculadas")
             Text("Estimación de suscripciones vigentes, no cobros históricos. Los importes de varios meses se prorratean.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onLinks) { Text("Configurar vínculos de servicios") }
             result.lines.groupBy { CatalogMonthlyProfit.serviceKey(it.entry.service) }.toSortedMap().forEach { (key, lines) ->

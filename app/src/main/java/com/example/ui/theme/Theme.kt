@@ -89,10 +89,12 @@ data class GlassSettings(
     val isDark: Boolean,
     val reduceTransparency: Boolean,
     val reduceMotion: Boolean,
-    val supportsHardwareBlur: Boolean
+    val supportsHardwareBlur: Boolean,
+    val lighting: Boolean = true,
+    val blur: Boolean = true
 ) {
     val useGlassEffect: Boolean
-        get() = !reduceTransparency
+        get() = blur && supportsHardwareBlur
 }
 
 val LocalSemanticColors = staticCompositionLocalOf {
@@ -381,6 +383,8 @@ fun MiColeccionTheme(
         if (dynamicColor) colorScheme.primary.copy(alpha = 0.35f) else accentVariant.dailyGlowBorder
     }
 
+    val visual = com.example.ui.components.VisualPrefs
+    remember(context) { visual.load(context); true }
     val reduceMotion = remember(context) {
         runCatching {
             val scale = Settings.Global.getFloat(
@@ -390,13 +394,15 @@ fun MiColeccionTheme(
             )
             scale == 0f
         }.getOrDefault(false)
-    }
+    } || visual.reduced
 
-    val glassSettings = remember(darkTheme, reduceTransparency, reduceMotion) {
+    val glassSettings = remember(darkTheme, reduceTransparency, reduceMotion, visual.lighting, visual.blur) {
         GlassSettings(
             isDark = darkTheme,
             reduceTransparency = reduceTransparency,
             reduceMotion = reduceMotion,
+            lighting = visual.lighting,
+            blur = visual.blur,
             supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         )
     }

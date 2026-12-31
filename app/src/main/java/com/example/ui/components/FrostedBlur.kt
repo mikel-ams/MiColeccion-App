@@ -21,6 +21,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -182,12 +183,18 @@ fun BoxScope.ProgressiveBottomBlurBand(
 ) {
     val glass = LocalGlassSettings.current
     val animatedVisibility by animateFloatAsState(
-        targetValue = if (glass.useGlassEffect) targetVisibility.coerceIn(0f, 1f) else 0f,
+        targetValue = targetVisibility.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = if (glass.reduceMotion) 0 else 180),
         label = "progressive_bottom_blur"
     )
 
-    if (!glass.useGlassEffect || animatedVisibility <= 0.01f) return
+    if (animatedVisibility <= 0.01f) return
+    if (!glass.useGlassEffect || glass.reduceTransparency) {
+        Box(modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height)
+            .graphicsLayer { alpha = animatedVisibility }
+            .background(Brush.verticalGradient(listOf(edgeBg.copy(alpha = 0f), edgeBg))))
+        return
+    }
 
     val bottomEdgeStyle = remember(edgeBg, glass.isDark, blurRadius) {
         val endAlpha = FrostedBlurTokens.bottomEdgeTintAlpha(glass.isDark)

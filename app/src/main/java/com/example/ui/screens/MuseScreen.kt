@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.rangeSelect
+import com.example.ui.components.selectionPulse
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -169,7 +172,7 @@ fun MuseScreen(
                 .hazeSource(headerHazeState)
         ) {
             if (activeTab == MuseTab.BUILDER) {
-                val displayProducts = remember(products, uiState.searchQuery, uiState.selectedProductIds) {
+                val displayProducts = remember(products, uiState.searchQuery) {
                     val q = uiState.searchQuery.trim().lowercase(Locale.ROOT)
                     val filtered = if (q.isEmpty()) products else products.filter { prod ->
                         prod.name.lowercase(Locale.ROOT).contains(q) ||
@@ -177,12 +180,15 @@ fun MuseScreen(
                             (prod.groupName?.lowercase(Locale.ROOT)?.contains(q) == true) ||
                             prod.tags.any { it.lowercase(Locale.ROOT).contains(q) }
                     }
-                    // Selected products appear first
-                    filtered.sortedByDescending { it.id in uiState.selectedProductIds }
+                    // Keep rows stable while a gesture crosses them.
+                    filtered
                 }
                 LazyColumn(
                     state = builderListState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize()
+                        .rangeSelect(builderListState, displayProducts, uiState.selectedProductIds) {
+                            viewModel.toggleMuseProduct(it, products)
+                        },
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
@@ -468,7 +474,10 @@ fun MuseScreen(
             sheetState = sheetState,
             onDismissRequest = { viewModel.setMusePreviewVisible(false, products) },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .38f),
+        dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle(
+            width = 54.dp, height = 6.dp, color = MaterialTheme.colorScheme.primary) },
+        shape = RoundedCornerShape(topStart = 42.dp, topEnd = 42.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -705,7 +714,12 @@ private fun MuseSummaryCard(
             ) {
                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Compartir ZIP", maxLines = 1)
+                Text(when {
+                    uiState.isGenerating -> "Creando…"
+                    uiState.errorMessage != null -> "Reintentar"
+                    uiState.statusMessage?.startsWith("ZIP creado") == true -> "Compartir de nuevo"
+                    else -> "Compartir ZIP"
+                }, maxLines = 1)
             }
             FilledTonalButton(
                 onClick = onSaveZip,
@@ -843,6 +857,7 @@ private fun MuseProductSelectionCard(
         Column(modifier = Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
+                    modifier = selectionPulse(isChecked),
                     checked = isChecked,
                     onCheckedChange = { onToggleProduct() }
                 )

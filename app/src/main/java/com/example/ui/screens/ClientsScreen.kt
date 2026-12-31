@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import com.example.ui.components.SwipeActions
+import com.example.ui.components.choiceWeight
+import com.example.ui.components.responsiveTitle
+import com.example.ui.components.VisualPrefs
+
 import com.example.ui.components.ExpressiveTransitions
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -324,7 +329,7 @@ fun ClientsScreen(
         }
         if (!reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             headerSwapBlur.snapTo(10f)
-            headerSwapBlur.animateTo(0f, tween(durationMillis = 260))
+            headerSwapBlur.animateTo(0f, tween(durationMillis = VisualPrefs.ms(260)))
         } else {
             headerSwapBlur.snapTo(0f)
         }
@@ -572,7 +577,7 @@ fun ClientsScreen(
                         clientSurchargeCup = uiState.clientSurchargeCup,
                         onOpenServiceCosts = { showServiceCostsDialog = true },
                         onOpenStatusList = { tab ->
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             activeModal = ClientsModalState.StatusList(tab)
                         },
                         pillSharedModifier = { tab ->
@@ -641,7 +646,7 @@ fun ClientsScreen(
                                 .clip(CircleShape)
                                 .glassTopHighlight(shape = CircleShape, strokeWidth = 1.dp, intensity = 0.85f)
                                 .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     searchOriginIsHeader = false
                                     isSearchOpen = true
                                 }
@@ -661,7 +666,7 @@ fun ClientsScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = if (hasQuery) uiState.searchQuery else "Buscar cliente, servicio o correo…",
+                                    text = if (hasQuery) uiState.searchQuery else "Buscar cliente, servicio o proveedor…",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (hasQuery) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -784,6 +789,7 @@ fun ClientsScreen(
                                 Modifier.sharedBounds(
                                     sharedContentState = rememberSharedContentState(key = "client_card_${entry.stableKey}"),
                                     animatedVisibilityScope = this@AnimatedContent,
+                                    boundsTransform = androidx.compose.animation.BoundsTransform { _, _ -> GelMotion.smooth() },
                                     resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
                                 )
                             }
@@ -798,50 +804,55 @@ fun ClientsScreen(
                             paymentDateDraft = SubscriptionDateParser.formatDdMmYyyy(uiState.today)
                             paymentDateError = null
                         }
-                        when (uiState.viewMode) {
-                            ClientsViewMode.CARDS -> SubscriptionEntryCard(
-                                entry = entry,
-                                baseRateCup = uiState.baseRateCup,
-                                clientSurchargeCup = uiState.clientSurchargeCup,
-                                today = uiState.today,
-                                isUpdatingPayment = uiState.isUpdatingPayment,
-                                onOpenDetail = openDetail,
-                                onWhatsApp = { viewModel.openWhatsAppFor(entry) },
-                                onCopy = { viewModel.copyMessageFor(entry) },
-                                onRegisterPayment = openPaymentDialog,
-                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
-                                modifier = Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .then(sharedMod)
-                            )
-                            ClientsViewMode.COMPACT -> CompactSubscriptionRow(
-                                entry = entry,
-                                baseRateCup = uiState.baseRateCup,
-                                clientSurchargeCup = uiState.clientSurchargeCup,
-                                today = uiState.today,
-                                isUpdatingPayment = uiState.isUpdatingPayment,
-                                onOpenDetail = openDetail,
-                                onWhatsApp = { viewModel.openWhatsAppFor(entry) },
-                                onRegisterPayment = openPaymentDialog,
-                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
-                                modifier = Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .then(sharedMod)
-                            )
-                            ClientsViewMode.SUMMARY -> SummarySubscriptionRow(
-                                entry = entry,
-                                baseRateCup = uiState.baseRateCup,
-                                clientSurchargeCup = uiState.clientSurchargeCup,
-                                today = uiState.today,
-                                isUpdatingPayment = uiState.isUpdatingPayment,
-                                onOpenDetail = openDetail,
-                                onWhatsApp = { viewModel.openWhatsAppFor(entry) },
-                                onRegisterPayment = openPaymentDialog,
-                                partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
-                                modifier = Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .then(sharedMod)
-                            )
+                        SwipeActions(
+                            payment = { if (!uiState.isUpdatingPayment) openPaymentDialog() },
+                            contact = { viewModel.openWhatsAppFor(entry) }
+                        ) {
+                            when (uiState.viewMode) {
+                                ClientsViewMode.CARDS -> SubscriptionEntryCard(
+                                    entry = entry,
+                                    baseRateCup = uiState.baseRateCup,
+                                    clientSurchargeCup = uiState.clientSurchargeCup,
+                                    today = uiState.today,
+                                    isUpdatingPayment = uiState.isUpdatingPayment,
+                                    onOpenDetail = openDetail,
+                                    onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                    onCopy = { viewModel.copyMessageFor(entry) },
+                                    onRegisterPayment = openPaymentDialog,
+                                    partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .then(sharedMod)
+                                )
+                                ClientsViewMode.COMPACT -> CompactSubscriptionRow(
+                                    entry = entry,
+                                    baseRateCup = uiState.baseRateCup,
+                                    clientSurchargeCup = uiState.clientSurchargeCup,
+                                    today = uiState.today,
+                                    isUpdatingPayment = uiState.isUpdatingPayment,
+                                    onOpenDetail = openDetail,
+                                    onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                    onRegisterPayment = openPaymentDialog,
+                                    partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .then(sharedMod)
+                                )
+                                ClientsViewMode.SUMMARY -> SummarySubscriptionRow(
+                                    entry = entry,
+                                    baseRateCup = uiState.baseRateCup,
+                                    clientSurchargeCup = uiState.clientSurchargeCup,
+                                    today = uiState.today,
+                                    isUpdatingPayment = uiState.isUpdatingPayment,
+                                    onOpenDetail = openDetail,
+                                    onWhatsApp = { viewModel.openWhatsAppFor(entry) },
+                                    onRegisterPayment = openPaymentDialog,
+                                    partModifier = { part -> Modifier.optionalSharedPartBounds("client_${entry.stableKey}", part, this@SharedTransitionLayout, this@AnimatedContent) },
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .then(sharedMod)
+                                )
+                            }
                         }
                     }
                 }
@@ -875,6 +886,7 @@ fun ClientsScreen(
                                 Modifier.sharedBounds(
                                     sharedContentState = rememberSharedContentState(key = "client_card_${entry.stableKey}"),
                                     animatedVisibilityScope = this@AnimatedContent,
+                                    boundsTransform = androidx.compose.animation.BoundsTransform { _, _ -> GelMotion.smooth() },
                                     resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
                                 )
                             }
@@ -966,6 +978,7 @@ fun ClientsScreen(
                                 Modifier.sharedBounds(
                                     sharedContentState = rememberSharedContentState(key = "client_card_${entry.stableKey}"),
                                     animatedVisibilityScope = this@AnimatedContent,
+                                    boundsTransform = androidx.compose.animation.BoundsTransform { _, _ -> GelMotion.smooth() },
                                     resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
                                 )
                             }
@@ -1084,7 +1097,7 @@ fun ClientsScreen(
                     Column {
                         Text(
                             text = "Servicios",
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = responsiveTitle(listState),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -1127,7 +1140,7 @@ fun ClientsScreen(
                             fadeIn(tween(dur)) togetherWith fadeOut(tween(dur)) using SizeTransform(clip = false)
                         },
                         modifier = Modifier.let { base ->
-                            if (!reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && headerSwapBlur.value > 0.2f) {
+                            if (!reduceMotion && VisualPrefs.blur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && headerSwapBlur.value > 0.2f) {
                                 base.blur(headerSwapBlur.value.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                             } else {
                                 base
@@ -1154,7 +1167,7 @@ fun ClientsScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         searchOriginIsHeader = true
                                         isSearchOpen = true
                                     },
@@ -1224,16 +1237,22 @@ fun ClientsScreen(
                 Modifier
             }
             val activeQuery = uiState.searchQuery.trim()
-            val liveMatches = remember(activeQuery, uiState.allEntries) {
+            val liveMatches = remember(activeQuery, uiState.allEntries, monthlyProfit) {
                 if (activeQuery.isEmpty()) uiState.allEntries.take(15)
                 else {
                     val lower = activeQuery.lowercase(Locale.ROOT)
+                    val providerMatches = monthlyProfit.lines.asSequence()
+                        .filter { line -> line.product?.providerPrices?.any {
+                            it.providerName.contains(lower, ignoreCase = true)
+                        } == true }
+                        .map { it.entry.stableKey }.toSet()
                     uiState.allEntries.filter { entry ->
                         entry.clientName.lowercase(Locale.ROOT).contains(lower) ||
                             entry.service.lowercase(Locale.ROOT).contains(lower) ||
                             entry.accountEmail.lowercase(Locale.ROOT).contains(lower) ||
-                            entry.phone.contains(lower)
-                    }.take(24)
+                            entry.phone.contains(lower) ||
+                            entry.stableKey in providerMatches
+                    }
                 }
             }
 
@@ -1292,7 +1311,7 @@ fun ClientsScreen(
                                 ) {
                                     if (uiState.searchQuery.isEmpty()) {
                                         Text(
-                                            "Buscar cliente, servicio o correo…",
+                                            "Buscar cliente, servicio o proveedor…",
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodyLarge,
@@ -1341,6 +1360,11 @@ fun ClientsScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (activeQuery.isNotEmpty() && liveMatches.isNotEmpty()) {
+                            item(key = "clients_result_count") {
+                                Text("${liveMatches.size} resultados", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                         if (liveMatches.isEmpty()) {
                             item(key = "clients_search_no_results") {
                                 Text(
@@ -1742,7 +1766,7 @@ private fun ClientsViewModeSelector(
                     checkedContentColor = colorScheme.onPrimary
                 ),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(choiceWeight(selected))
                     .height(48.dp)
                     .semantics { role = Role.RadioButton }
                     .testTag("clients_view_${mode.name}")
@@ -1921,16 +1945,17 @@ private fun ClientsTopOverviewCard(
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                    Text(
-                        text = if (profitSummary.hasAnyConfiguredProfit) {
-                            profitSummary.totalProfitUsd?.let { String.format(Locale.US, "%.2f USD", it) } ?: "—"
-                        } else {
-                            "Configurar"
-                        },
-                        style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1
-                    )
+                    val amount = if (profitSummary.hasAnyConfiguredProfit) {
+                        profitSummary.totalProfitUsd?.let { String.format(Locale.US, "%.2f USD", it) } ?: "—"
+                    } else "Configurar"
+                    val quiet = LocalGlassSettings.current.reduceMotion
+                    AnimatedContent(amount, transitionSpec = {
+                        if (quiet) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                        else fadeIn(tween(VisualPrefs.ms(180))) togetherWith fadeOut(tween(VisualPrefs.ms(120)))
+                    }, label = "service_total") { value ->
+                        Text(value, style = PriceMonoMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1)
+                    }
                     val subtitle = when {
                         profitSummary.totalProfitCup != null ->
                             "${String.format(Locale.US, "%,.0f CUP", profitSummary.totalProfitCup)} · ${profitSummary.matchedCostClientsCount}/${profitSummary.totalClientsCount}"
@@ -3234,7 +3259,10 @@ private fun ServiceLinksSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .38f),
+        dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle(
+            width = 54.dp, height = 6.dp, color = MaterialTheme.colorScheme.primary) },
+        shape = RoundedCornerShape(topStart = 42.dp, topEnd = 42.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(

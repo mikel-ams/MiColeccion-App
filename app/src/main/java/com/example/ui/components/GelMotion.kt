@@ -94,17 +94,17 @@ import kotlin.math.sin
 object GelMotion {
     fun <T> snappy() = spring<T>(
         dampingRatio = 0.72f,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = Spring.StiffnessMediumLow * VisualPrefs.speed * VisualPrefs.speed
     )
 
     fun <T> bouncy() = spring<T>(
         dampingRatio = Spring.DampingRatioMediumBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = Spring.StiffnessMediumLow * VisualPrefs.speed * VisualPrefs.speed
     )
 
     fun <T> smooth() = spring<T>(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = Spring.StiffnessMediumLow * VisualPrefs.speed * VisualPrefs.speed
     )
 }
 
@@ -139,7 +139,7 @@ fun <T> SegmentedSlider(
                 checked = checked,
                 onCheckedChange = {
                     if (!checked) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelect(option)
                     }
                 },
@@ -151,7 +151,7 @@ fun <T> SegmentedSlider(
                     checkedContainerColor = MaterialTheme.colorScheme.primary,
                     checkedContentColor = MaterialTheme.colorScheme.onPrimary
                 ),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                modifier = Modifier.weight(choiceWeight(checked)).heightIn(min = 48.dp)
                     .semantics { role = Role.RadioButton }
                     .testTag("${testTagPrefix}_$index")
             ) {
@@ -196,7 +196,7 @@ fun <T> CustomSelectDropdown(
                 .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 1.dp)
                 .testTag(testTag)
                 .clickable {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     expanded = true
                 }
                 .padding(horizontal = 16.dp),
@@ -239,7 +239,7 @@ fun <T> CustomSelectDropdown(
                         )
                     },
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         expanded = false
                         onSelect(option)
                     }
@@ -263,7 +263,7 @@ fun DailyGlowCard(
     content: @Composable () -> Unit
 ) {
     val glass = LocalGlassSettings.current
-    val phase = if (glass.reduceMotion) {
+    val phase = if (glass.reduceMotion || !glass.lighting) {
         0.35f
     } else {
         val infiniteTransition = rememberInfiniteTransition(label = "daily_aura_transition")
@@ -271,7 +271,7 @@ fun DailyGlowCard(
             initialValue = 0f,
             targetValue = (2 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8200, easing = LinearEasing),
+                animation = tween(durationMillis = VisualPrefs.ms(8200), easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "daily_aura_phase"
@@ -310,7 +310,7 @@ fun DailyGlowCard(
     }
 
     Box(modifier = modifier) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (glass.blur && glass.lighting && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // Single real Gaussian-blurred perimeter aura — zero concentric bands
             Box(
                 modifier = Modifier
@@ -338,7 +338,7 @@ fun DailyGlowCard(
                         )
                     }
             )
-        } else {
+        } else if (glass.blur && glass.lighting) {
             // Single BlurMaskFilter aura for API 24-30 — continuous Gaussian falloff, zero layers
             val blurPaint = remember {
                 android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -409,7 +409,7 @@ fun DailyGlowCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(borderWidth)
+                    .padding(if (glass.lighting) borderWidth else 0.dp)
                     .clip(innerShape)
                     .background(baseSurface)
             ) {

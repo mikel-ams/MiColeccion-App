@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import com.example.ui.components.VisualPrefs
+
+import com.example.ui.components.PhotoViewer
+
 import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -204,6 +208,12 @@ fun ProductDetailScreen(
         ) {
             // Expressive M3 Centered Hero Carousel for multi-image gallery
             val heroShape = RoundedCornerShape(26.dp)
+            var photo by remember(product.id) { mutableStateOf<Int?>(null) }
+            photo?.let { index ->
+                val paths = if (galleryImages.size > 1) galleryImages.mapNotNull { it.relativePath }
+                    else listOfNotNull(product.coverImagePath)
+                PhotoViewer(paths, index, product.name, mediaStorage) { photo = null }
+            }
             if (galleryImages.size > 1) {
                 val galleryState = rememberCarouselState { galleryImages.size }
                 HorizontalCenteredHeroCarousel(
@@ -231,7 +241,7 @@ fun ProductDetailScreen(
                         relativePath = img.relativePath,
                         contentDescription = product.name,
                         mediaStorage = mediaStorage,
-                        modifier = imgMod
+                        modifier = imgMod.clickable { photo = index }
                     )
                 }
             } else {
@@ -253,7 +263,7 @@ fun ProductDetailScreen(
                     relativePath = product.coverImagePath,
                     contentDescription = product.name,
                     mediaStorage = mediaStorage,
-                    modifier = imgMod
+                    modifier = imgMod.clickable(enabled = !product.coverImagePath.isNullOrBlank()) { photo = 0 }
                 )
             }
 
@@ -609,7 +619,7 @@ fun ProductDetailScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onToggleHideInternalCosts()
                         },
                         modifier = Modifier.testTag("detail_privacy_toggle")
@@ -1437,7 +1447,7 @@ fun ProductEditorScreen(
                             if (newTagInput.isNotBlank()) {
                                 viewModel.addTag(newTagInput)
                                 newTagInput = ""
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         }),
                         shape = RoundedCornerShape(14.dp),
@@ -1448,7 +1458,7 @@ fun ProductEditorScreen(
                             if (newTagInput.isNotBlank()) {
                                 viewModel.addTag(newTagInput)
                                 newTagInput = ""
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
                         modifier = Modifier.height(52.dp)
@@ -1482,7 +1492,7 @@ fun ProductEditorScreen(
                                         keyboardActions = KeyboardActions(onDone = {
                                             viewModel.updateTag(index, editingTagValue)
                                             editingTagIndex = -1
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         }),
                                         modifier = Modifier.width(104.dp)
                                     )
@@ -1507,7 +1517,7 @@ fun ProductEditorScreen(
                                     IconButton(onClick = {
                                         viewModel.updateTag(index, editingTagValue)
                                         editingTagIndex = -1
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }) {
                                         Icon(Icons.Rounded.Check, contentDescription = "Confirmar etiqueta", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                     }
@@ -1572,7 +1582,7 @@ fun ProductEditorScreen(
                     actions = {
                         Button(
                             onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 viewModel.saveProduct(providers)
                             },
                             enabled = !uiState.isSaving,
@@ -1620,7 +1630,7 @@ fun ProductEditorScreen(
                     actions = {
                         Button(
                             onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 viewModel.saveProduct(providers)
                             },
                             enabled = !uiState.isSaving,

@@ -27,7 +27,10 @@ internal fun WorkspaceHistoryDialog(
     var target by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(journal, payments) {
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(journal, payments, reload) {
+        loading = true
+        error = null
         try {
             records = journal.list().filter { if (payments) "-pago-" in it.name else "-catalogo-" in it.name }.take(100)
                 .map { it to journal.read(it) }
@@ -40,8 +43,11 @@ internal fun WorkspaceHistoryDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (loading) CircularProgressIndicator()
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (!loading && records.isEmpty()) Text("Sin registros. Vincula una carpeta de trabajo en Ajustes para guardar el historial físico.")
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                    TextButton(enabled = !busy && !loading, onClick = { reload++ }) { Text("Volver a cargar") }
+                }
+                if (!loading && error == null && records.isEmpty()) Text("Sin registros. Vincula una carpeta de trabajo en Ajustes para guardar el historial físico.")
                 LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(records, key = { it.first.name }) { (_, record) ->
                         val type = record.optString("type")
@@ -56,7 +62,19 @@ internal fun WorkspaceHistoryDialog(
                                 else -> "No confirmado"
                             }
                             Text("${entry?.startDateRaw.orEmpty()} → ${record.optString("after")} · $status")
-                        } else Text(record.optString("action"))
+                        } else {
+                            Text(record.optString("action"))
+                            if (record.has("proposedLabel")) {
+                                var expanded by remember(record) { mutableStateOf(false) }
+                                TextButton(onClick = { expanded = !expanded }) {
+                                    Text(if (expanded) "Ocultar cambios" else "Comparar cambios")
+                                }
+                                if (expanded) {
+                                    Text("Antes · ${record.optString("priorLabel")}")
+                                    Text("Edición solicitada · ${record.optString("proposedLabel")}")
+                                }
+                            }
+                        }
                         if (type == "catalogo" || type == "pago-confirmado") {
                             TextButton(enabled = !busy, onClick = { target = record }) { Text(if (payments) "Revertir pago" else "Restaurar estado anterior") }
                         }

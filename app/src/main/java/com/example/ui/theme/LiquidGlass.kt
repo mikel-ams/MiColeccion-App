@@ -44,7 +44,7 @@ fun AmbientAtmosphereBackdrop(
 /**
  * Draws a crisp 2.5D crystal specular highlight clipped to the EXACT contour of [shape]
  * (CircleShape, RoundedCornerShape, asymmetric shapes, or generic outlines).
- * Respects accessibility "Reducir transparencia".
+ * Controlled separately from surface opacity and backdrop blur.
  */
 @Composable
 fun Modifier.glassTopHighlight(
@@ -54,7 +54,7 @@ fun Modifier.glassTopHighlight(
     drawInnerSheen: Boolean = true
 ): Modifier {
     val glass = LocalGlassSettings.current
-    if (!glass.useGlassEffect) return this
+    if (!glass.lighting) return this
 
     val rimTopColor = Color.White.copy(
         alpha = ((if (glass.isDark) 0.36f else 0.78f) * intensity).coerceIn(0f, 1f)

@@ -132,8 +132,8 @@ class CatalogRepository(
         runCatching { dao.searchProductIdsFts(matchExpr).toSet() }.getOrDefault(emptySet())
     }
 
-    private suspend fun snapshot(action: String) {
-        history?.catalogSnapshot(action, getAllProductsSnapshot(), getAllGroupsSnapshot(), getAllProvidersSnapshot())
+    private suspend fun snapshot(action: String, proposed: Product? = null) {
+        history?.catalogSnapshot(action, getAllProductsSnapshot(), getAllGroupsSnapshot(), getAllProvidersSnapshot(), proposed)
     }
 
     suspend fun restoreCatalogSnapshot(raw: org.json.JSONObject) {
@@ -146,7 +146,7 @@ class CatalogRepository(
     }
 
     suspend fun saveProduct(product: Product) = withContext(ioDispatcher) {
-        snapshot("Editar / crear producto: ${product.name}")
+        snapshot("Editar / crear producto: ${product.name}", product)
         val groupName = product.groupId?.let { gid ->
             dao.getAllGroups().firstOrNull { it.id == gid }?.name ?: product.groupName.orEmpty()
         }.orEmpty()

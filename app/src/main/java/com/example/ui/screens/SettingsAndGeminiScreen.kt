@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.VisualOptions
+import com.example.ui.components.effectSwitch
+
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -461,8 +464,9 @@ fun SettingsAndGeminiScreen(
                     checked = prefs.dynamicColor,
                     onCheckedChange = { scope.launch { settingsViewModel.setDynamicColor(it) } }
                 )
+                VisualOptions()
                 SettingSwitchRow(
-                    title = "Reducir transparencia (LiquidGlass)",
+                    title = "Reducir transparencia",
                     subtitle = "Activa superficies sólidas de alto contraste.",
                     checked = prefs.reduceTransparency,
                     onCheckedChange = { scope.launch { settingsViewModel.setReduceTransparency(it) } }
@@ -1543,7 +1547,7 @@ private fun SettingSwitchRow(
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        effectSwitch(checked, onCheckedChange)
     }
 }
 

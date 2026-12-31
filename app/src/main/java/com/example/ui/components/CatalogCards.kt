@@ -78,6 +78,7 @@ fun Modifier.optionalSharedCardBounds(
         this@optionalSharedCardBounds.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "card_$key"),
             animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ -> GelMotion.smooth() },
             resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
         )
     }
@@ -97,6 +98,7 @@ fun Modifier.optionalSharedImageElement(
         this@optionalSharedImageElement.sharedElement(
             sharedContentState = rememberSharedContentState(key = "img_$key"),
             animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ -> GelMotion.smooth() },
             clipInOverlayDuringTransition = OverlayClip(clipShape),
             zIndexInOverlay = 1f
         )
@@ -116,6 +118,7 @@ fun Modifier.optionalSharedTitleBounds(
         this@optionalSharedTitleBounds.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "title_$key"),
             animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ -> GelMotion.smooth() },
             resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
             zIndexInOverlay = 2f
         )
@@ -135,6 +138,7 @@ fun Modifier.optionalSharedPartBounds(
         this@optionalSharedPartBounds.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "part_${key}_$part"),
             animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ -> GelMotion.smooth() },
             resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
             zIndexInOverlay = 2f
         )
@@ -444,7 +448,7 @@ fun CatalogGridCard(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     hideInternalCosts: Boolean = false
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(32.dp, 32.dp, 20.dp, 20.dp)
     val imgShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 10.dp, bottomEnd = 10.dp)
     val highlights = remember(product.options, product.tags) { extractProductHighlights(product) }
     val providerOffers = remember(product.providerPrices, product.providerIds, product.primaryPrice, providers) {
@@ -511,7 +515,7 @@ fun CatalogGridCard(
                 prefixFrom = product.hasMultiplePrices
             ),
             modifier = Modifier.optionalSharedPartBounds(sharedKey, "price", sharedTransitionScope, animatedVisibilityScope),
-            style = PriceMonoLarge.copy(fontWeight = FontWeight.Bold),
+            style = PriceMonoLarge.copy(fontWeight = FontWeight.ExtraBold),
             color = MaterialTheme.colorScheme.primary,
             maxLines = 2
         )

@@ -64,10 +64,17 @@ class WorkspaceHistory(private val context: Context, private val preferences: Pr
             ?: error("No se pudo leer el registro"))
     }
 
-    suspend fun catalogSnapshot(action: String, products: List<Product>, groups: List<CatalogGroup>, providers: List<CatalogProvider>) {
+    suspend fun catalogSnapshot(action: String, products: List<Product>, groups: List<CatalogGroup>, providers: List<CatalogProvider>, proposed: Product? = null) {
         val files = JSONObject()
         products.forEach { product -> files.put("datos/productos/${MarkdownManifestParser.productFileName(product)}", MarkdownManifestParser.toMarkdown(product)) }
-        append("catalogo", JSONObject().put("action", action)
+        val record = JSONObject().put("action", action)
+        if (proposed != null) {
+            val before = products.firstOrNull { it.id == proposed.id }
+            fun label(p: Product) = "${p.name} · ${p.displayPrice} ${p.currency} · ${p.availability.code}"
+            record.put("priorLabel", before?.let { label(it) } ?: "Producto nuevo")
+                .put("proposedLabel", label(proposed))
+        }
+        append("catalogo", record
             .put("products", files).put("groups", MarkdownManifestParser.toGroupsJson(groups))
             .put("providers", MarkdownManifestParser.toProvidersJson(providers))
             .put("colors", SourceCatalogConfig(context).merge("colores.json", MarkdownManifestParser.toColorsJson(products))))

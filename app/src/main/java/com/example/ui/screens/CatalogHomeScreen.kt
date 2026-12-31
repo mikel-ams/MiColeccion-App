@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import com.example.ui.components.GroupCovers
+import com.example.ui.components.CatalogSkeleton
+import com.example.ui.components.BloomShape
+import com.example.ui.components.liftRow
+import com.example.ui.components.VisualPrefs
+import com.example.ui.components.responsiveTitle
+
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -222,7 +229,7 @@ fun CatalogHomeScreen(
         }
         if (!glass.reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             headerSwapBlur.snapTo(10f)
-            headerSwapBlur.animateTo(0f, tween(durationMillis = 260))
+            headerSwapBlur.animateTo(0f, tween(durationMillis = VisualPrefs.ms(260)))
         } else {
             headerSwapBlur.snapTo(0f)
         }
@@ -263,7 +270,7 @@ fun CatalogHomeScreen(
                 Column {
                     Text(
                         text = "Mi Colección",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = responsiveTitle(listState),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (!uiState.isEmptyCatalog && !uiState.isLoading) {
@@ -290,7 +297,7 @@ fun CatalogHomeScreen(
             actions = {
                 IconButton(
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleHideInternalCosts()
                     },
                     modifier = Modifier.testTag("catalog_privacy_toggle")
@@ -310,7 +317,7 @@ fun CatalogHomeScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .let { base ->
-                            if (!glass.reduceMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && headerSwapBlur.value > 0.2f) {
+                            if (!glass.reduceMotion && VisualPrefs.blur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && headerSwapBlur.value > 0.2f) {
                                 base.blur(headerSwapBlur.value.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                             } else {
                                 base
@@ -349,7 +356,7 @@ fun CatalogHomeScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     searchOriginIsHeader = true
                                     isSearchOpen = true
                                 },
@@ -369,7 +376,7 @@ fun CatalogHomeScreen(
                 if (!uiState.isEmptyCatalog && !uiState.isLoading) {
                     IconButton(
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onToggleLayout()
                         },
                         modifier = Modifier.testTag("toggle_layout_button")
@@ -399,7 +406,7 @@ fun CatalogHomeScreen(
     if (uiState.isLoading) {
         Box(modifier = modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                CatalogSkeleton()
             }
             FloatingTopBlurHeader(
                 hazeState = headerHazeState,
@@ -432,6 +439,7 @@ fun CatalogHomeScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
+        val hiddenSections = VisualPrefs.hidden
         val showDiscoverySections = uiState.viewMode == CatalogViewMode.GRID &&
             uiState.filter.query.isBlank() && uiState.activeFilterCount == 0
 
@@ -477,7 +485,7 @@ fun CatalogHomeScreen(
                                 .clip(CircleShape)
                                 .glassTopHighlight(shape = CircleShape, strokeWidth = 1.dp, intensity = 0.85f)
                                 .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     searchOriginIsHeader = false
                                     isSearchOpen = true
                                 }
@@ -721,7 +729,12 @@ fun CatalogHomeScreen(
                 }
             }
 
-            if (showDiscoverySections && uiState.dailySuggestions.isNotEmpty()) {
+            if (showDiscoverySections && "groups" !in hiddenSections && uiState.groups.isNotEmpty()) {
+                item(key = "group_covers") {
+                    GroupCovers(uiState.allProducts, uiState.groups, mediaStorage, onSelectGroup)
+                }
+            }
+            if (showDiscoverySections && "daily" !in hiddenSections && uiState.dailySuggestions.isNotEmpty()) {
                 item(key = "daily_suggestions_card") {
                     DailyGlowCard(
                         modifier = Modifier
@@ -802,7 +815,7 @@ fun CatalogHomeScreen(
                 }
             }
 
-            if (showDiscoverySections && uiState.newProducts.isNotEmpty()) {
+            if (showDiscoverySections && "new" !in hiddenSections && uiState.newProducts.isNotEmpty()) {
                 item(key = "section_new_header") {
                     SectionHeaderRow(
                         title = "Nuevos",
@@ -840,7 +853,7 @@ fun CatalogHomeScreen(
                 }
             }
 
-            if (showDiscoverySections && uiState.usedProducts.isNotEmpty()) {
+            if (showDiscoverySections && "used" !in hiddenSections && uiState.usedProducts.isNotEmpty()) {
                 item(key = "section_used_header") {
                     SectionHeaderRow(
                         title = "2da Mano",
@@ -964,6 +977,7 @@ fun CatalogHomeScreen(
                             val key = "list_${product.id}"
                             Row(
                                 modifier = Modifier
+                                    .liftRow(canManualReorder, { onMoveProductUp(product.id) }, { onMoveProductDown(product.id) })
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1014,6 +1028,7 @@ fun CatalogHomeScreen(
                             val key = "compact_${product.id}"
                             Row(
                                 modifier = Modifier
+                                    .liftRow(canManualReorder, { onMoveProductUp(product.id) }, { onMoveProductDown(product.id) })
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1496,7 +1511,7 @@ private fun EmptyCatalogWelcome(
                 Box(
                     modifier = Modifier
                         .size(72.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(BloomShape)
                         .background(
                             Brush.linearGradient(
                                 listOf(
@@ -1515,13 +1530,13 @@ private fun EmptyCatalogWelcome(
                     )
                 }
                 Text(
-                    text = "Tu colección está lista",
+                    text = "Crea tu primera colección",
                     style = MaterialTheme.typography.headlineMedium,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Vincula tu carpeta datos/ del teléfono, importa un archivo .zip (v1.13.3) o crea tu primer producto 100% offline.",
+                    text = "Vincula la carpeta datos/ del teléfono, importa un ZIP o añade un producto sin conexión.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

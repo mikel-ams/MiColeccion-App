@@ -123,7 +123,7 @@ fun <T> FloatingBottomNavBar(
         }
     }
 
-    val surfaceModifier = if (glass.useGlassEffect && hazeState != null) {
+    val surfaceModifier = if (glass.useGlassEffect && !glass.reduceTransparency && hazeState != null) {
         Modifier
             .clip(CircleShape)
             .hazeBlur(
@@ -132,7 +132,7 @@ fun <T> FloatingBottomNavBar(
             )
             .border(
                 width = 1.dp,
-                brush = Brush.verticalGradient(
+                brush = if (!glass.lighting) androidx.compose.ui.graphics.SolidColor(colorScheme.outlineVariant) else Brush.verticalGradient(
                     listOf(
                         if (glass.isDark) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.28f),
                         colorScheme.primary.copy(alpha = 0.28f),
@@ -142,11 +142,12 @@ fun <T> FloatingBottomNavBar(
                 shape = CircleShape
             )
             .glassTopHighlight(shape = CircleShape, strokeWidth = 1.2.dp, intensity = if (glass.isDark) 0.55f else 0.85f)
-    } else if (!glass.useGlassEffect) {
+    } else if (glass.reduceTransparency) {
         Modifier
             .clip(CircleShape)
             .background(navSurfaceSolid, CircleShape)
             .border(1.dp, colorScheme.outlineVariant, CircleShape)
+            .glassTopHighlight(shape = CircleShape, strokeWidth = 1.dp, intensity = .6f)
     } else {
         Modifier
             .clip(CircleShape)
@@ -180,10 +181,8 @@ fun <T> FloatingBottomNavBar(
             .coerceAtMost((available - compactWidth * (items.size - 1)).coerceAtLeast(compactWidth))
         // All widths and the indicator share the same bounded curve, so their edges stay aligned
         // even when the user taps another destination before the current transition finishes.
-        val widthSpec = tween<Dp>(
-            durationMillis = if (glass.reduceMotion) 0 else 240,
-            easing = FastOutSlowInEasing
-        )
+        val widthSpec: androidx.compose.animation.core.AnimationSpec<Dp> =
+            if (glass.reduceMotion) tween(0) else GelMotion.smooth()
         val expandedWidth by animateDpAsState(
             targetValue = targetExpanded,
             animationSpec = widthSpec,
@@ -262,14 +261,14 @@ fun <T> FloatingBottomNavBar(
                                     interactionSource = interaction,
                                     indication = ripple(color = tint),
                                     onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (VisualPrefs.tactile) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         if (isSelected) tapTrigger++ else onSelect(item.value)
                                     }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 7.dp),
+                                modifier = selectionPulse(pressed && !glass.reduceMotion).padding(horizontal = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val customIcon = item.iconContent

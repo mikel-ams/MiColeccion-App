@@ -40,7 +40,7 @@ fun FloatingTopBlurHeader(
     val glass = LocalGlassSettings.current
     val bgColor = MaterialTheme.colorScheme.background
 
-    val backdropModifier = if (glass.useGlassEffect && hazeState != null) {
+    val backdropModifier = if (glass.useGlassEffect && !glass.reduceTransparency && hazeState != null) {
         val topAlpha = FrostedBlurTokens.headerTopTintAlpha(glass.isDark)
         val style = remember(blurRadius, bgColor, glass.isDark, topAlpha) {
             HazeBlurStyle {
@@ -80,14 +80,17 @@ fun FloatingTopBlurHeader(
             performanceMode = HazePerformanceMode.Quality
         )
     } else {
-        Modifier.background(bgColor)
+        Modifier.background(Brush.verticalGradient(
+            0f to bgColor, .77f to bgColor.copy(alpha = if (glass.reduceTransparency) 1f else .94f),
+            1f to bgColor.copy(alpha = 0f)
+        ))
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .then(backdropModifier)
-            .padding(bottom = if (glass.useGlassEffect && hazeState != null) fadeTail else 0.dp)
+            .padding(bottom = fadeTail)
     ) {
         Column(
             modifier = Modifier
